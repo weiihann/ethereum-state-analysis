@@ -842,7 +842,7 @@ FROM default.canonical_execution_storage_diffs
 GROUP BY address, slot;
 
 
-CREATE TABLE default.accounts_lifespan_local on cluster '{cluster}' (
+CREATE TABLE default.accounts_lifespan_local_v2 on cluster '{cluster}' (
     address            String,
     lifespan           UInt64
 ) ENGINE = ReplicatedReplacingMergeTree(
@@ -852,8 +852,8 @@ CREATE TABLE default.accounts_lifespan_local on cluster '{cluster}' (
 ) PARTITION BY intDiv(lifespan, 1000000)
 ORDER BY (address);
 
-CREATE TABLE default.accounts_lifespan on cluster '{cluster}' AS default.accounts_lifespan_local
-ENGINE = Distributed('{cluster}', default, accounts_lifespan_local, cityHash64(address));
+CREATE TABLE default.accounts_lifespan_v2 on cluster '{cluster}' AS default.accounts_lifespan_local_v2
+ENGINE = Distributed('{cluster}', default, accounts_lifespan_local_v2, cityHash64(address));
 
 CREATE TABLE default.storage_lifespan_local on cluster '{cluster}' (
     address            String,

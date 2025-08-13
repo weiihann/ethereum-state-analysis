@@ -1,24 +1,1325 @@
-# %%
-"""
-Ethereum State Lifespan Analysis - Main Execution Script
+# %% CONFIGURATION
+from dotenv import load_dotenv
+import os
+from sqlalchemy import create_engine
 
-This script orchestrates the complete analysis workflow by using modular components:
-- Database connection and table setup
-- Data analysis and queries  
-- Visualization and reporting
+# Load environment variables
+load_dotenv()
 
-Usage: Run each cell individually or execute the entire script
-"""
+# Database configuration
+USERNAME = "default"
+PASSWORD = ""
+URL = "192.168.1.252"
+PROTOCOL = "http"
 
-# Import all modules
-from table_manager import setup_all_tables
-from data_analysis import *
-from visualization import *
+# Create database URL
+DB_URL = f"clickhouse+http://{USERNAME}:{PASSWORD}@{URL}/default?protocol={PROTOCOL}"
+
+# Create database engine
+ENGINE = create_engine(DB_URL)
+
+# Analysis configuration
+FORCE_RECREATE = True  # Set to True to force recreation even if tables exist with data
+CURRENT_MAX_BLOCK = 22431083  # Current max block for calculations 
+
+# %% IMPORTS
 import pandas as pd
+from sqlalchemy import text
 
-print("=== Ethereum State Lifespan Analysis ===")
-print("Setting up database tables and running analysis...")
+# %% TABLE MANAGER
+### DROP TABLES ###
+DROP_QUERIES = {
+    'accounts_lifespan_local_v2': "DROP TABLE IF EXISTS default.accounts_lifespan_local_v2 on cluster '{cluster}' SYNC;",
+    'accounts_lifespan_v2': "DROP TABLE IF EXISTS default.accounts_lifespan_v2 on cluster '{cluster}' SYNC;",
+    'contracts_grouped_local': "DROP TABLE IF EXISTS default.contracts_grouped_local on cluster '{cluster}' SYNC;",
+    'contracts_grouped': "DROP TABLE IF EXISTS default.contracts_grouped on cluster '{cluster}' SYNC;",
+    'contracts_local': "DROP TABLE IF EXISTS default.contracts_local on cluster '{cluster}' SYNC;",
+    'contracts': "DROP TABLE IF EXISTS default.contracts on cluster '{cluster}' SYNC;",
+    'eoa_local': "DROP TABLE IF EXISTS default.eoa_local on cluster '{cluster}' SYNC;",
+    'eoa': "DROP TABLE IF EXISTS default.eoa on cluster '{cluster}' SYNC;",
+    'erc20_local': "DROP TABLE IF EXISTS default.erc20_contracts_local on cluster '{cluster}' SYNC;",
+    'erc20': "DROP TABLE IF EXISTS default.erc20_contracts on cluster '{cluster}' SYNC;",
+    'erc721_local': "DROP TABLE IF EXISTS default.erc721_contracts_local on cluster '{cluster}' SYNC;",
+    'erc721': "DROP TABLE IF EXISTS default.erc721_contracts on cluster '{cluster}' SYNC;"
+}
 
+### CREATE TABLES ###
+CREATE_QUERIES = {
+    'accounts_lifespan_local_v2': """
+    CREATE TABLE default.accounts_lifespan_local_v2 on cluster '{cluster}' (
+    address            String,
+    lifespan           UInt64,
+    last_access_block  UInt64,
+    first_access_block UInt64
+) ENGINE = ReplicatedMergeTree(
+    '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
+    '{replica}'
+) PARTITION BY intDiv(first_access_block, 1000000)
+ORDER BY (address);
+    """,
+    'accounts_lifespan_v2': """
+CREATE TABLE default.accounts_lifespan_v2 on cluster '{cluster}' AS default.accounts_lifespan_local_v2
+ENGINE = Distributed('{cluster}', default, accounts_lifespan_local_v2, cityHash64(address));
+    """,
+    'contracts_grouped_local': """
+CREATE TABLE default.contracts_grouped_local on cluster '{cluster}' (
+    address String,
+    total_storage_slots UInt64,
+    min_slot_lifespan UInt64,
+    max_slot_lifespan UInt64,
+    avg_slot_lifespan UInt64,
+    q25_slot_lifespan UInt64,
+    q50_slot_lifespan UInt64,
+    q75_slot_lifespan UInt64,
+    q90_slot_lifespan UInt64,
+    q95_slot_lifespan UInt64,
+    zero_lifespan_slots UInt64,
+    zero_lifespan_percentage Float64,
+    non_zero_lifespan_slots UInt64,
+    non_zero_lifespan_percentage Float64
+) ENGINE = ReplicatedMergeTree(
+    '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
+    '{replica}'
+) PARTITION BY intDiv(total_storage_slots, 1000000)
+ORDER BY (address);
+""",
+    'contracts_grouped': """
+CREATE TABLE default.contracts_grouped on cluster '{cluster}' AS default.contracts_grouped_local
+ENGINE = Distributed('{cluster}', default, contracts_grouped_local, cityHash64(address));
+""",
+    'contracts_local': """
+CREATE TABLE default.contracts_local on cluster '{cluster}' (
+    address String,
+    n_code_bytes UInt32,
+    last_access_block UInt64,
+    first_access_block UInt64,
+    lifespan UInt64,
+    total_storage_slots UInt64,
+    min_slot_lifespan UInt64,
+    max_slot_lifespan UInt64,
+    avg_slot_lifespan UInt64,
+    q25_slot_lifespan UInt64,
+    q50_slot_lifespan UInt64,
+    q75_slot_lifespan UInt64,
+    q90_slot_lifespan UInt64,
+    q95_slot_lifespan UInt64,
+    zero_lifespan_slots UInt64,
+    zero_lifespan_percentage Float64,
+    non_zero_lifespan_slots UInt64,
+    non_zero_lifespan_percentage Float64
+) ENGINE = ReplicatedMergeTree(
+    '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
+    '{replica}'
+) PARTITION BY intDiv(first_access_block, 1000000)
+ORDER BY (address);
+""",
+    'contracts': """
+CREATE TABLE default.contracts on cluster '{cluster}' AS default.contracts_local
+ENGINE = Distributed('{cluster}', default, contracts_local, cityHash64(address));
+""",
+    'eoa_local': """
+CREATE TABLE default.eoa_local on cluster '{cluster}' (
+    address String,
+    lifespan UInt64,
+    last_access_block UInt64,
+    first_access_block UInt64,
+) ENGINE = ReplicatedMergeTree(
+    '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
+    '{replica}'
+) PARTITION BY intDiv(first_access_block, 1000000)
+ORDER BY (address);
+""",
+    'eoa': """
+CREATE TABLE default.eoa on cluster '{cluster}' AS default.eoa_local
+ENGINE = Distributed('{cluster}', default, eoa_local, cityHash64(address));
+""",
+    'erc20_local': """
+CREATE TABLE default.erc20_contracts_local on cluster '{cluster}' (
+    address String,
+    lifespan UInt64,
+    last_access_block UInt64,
+    first_access_block UInt64,
+    total_storage_slots UInt64,
+    min_slot_lifespan UInt64,
+    max_slot_lifespan UInt64,
+    avg_slot_lifespan UInt64,
+    q25_slot_lifespan UInt64,
+    q50_slot_lifespan UInt64,
+    q75_slot_lifespan UInt64,
+    q90_slot_lifespan UInt64,
+    q95_slot_lifespan UInt64,
+    zero_lifespan_slots UInt64,
+    zero_lifespan_percentage Float64,
+    non_zero_lifespan_slots UInt64,
+    non_zero_lifespan_percentage Float64,
+) ENGINE = ReplicatedMergeTree(
+    '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
+    '{replica}'
+) PARTITION BY intDiv(first_access_block, 1000000)
+ORDER BY (address);
+""",
+    'erc20': """
+CREATE TABLE default.erc20_contracts on cluster '{cluster}' AS default.erc20_contracts_local
+ENGINE = Distributed('{cluster}', default, erc20_contracts_local, cityHash64(address));
+""",
+    'erc721_local': """
+CREATE TABLE default.erc721_contracts_local on cluster '{cluster}' (
+    address String,
+    lifespan UInt64,
+    last_access_block UInt64,
+    first_access_block UInt64,
+    total_storage_slots UInt64,
+    min_slot_lifespan UInt64,
+    max_slot_lifespan UInt64,
+    avg_slot_lifespan UInt64,
+    q25_slot_lifespan UInt64,
+    q50_slot_lifespan UInt64,
+    q75_slot_lifespan UInt64,
+    q90_slot_lifespan UInt64,
+    q95_slot_lifespan UInt64,
+    zero_lifespan_slots UInt64,
+    zero_lifespan_percentage Float64,
+    non_zero_lifespan_slots UInt64,
+    non_zero_lifespan_percentage Float64
+) ENGINE = ReplicatedMergeTree(
+    '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
+    '{replica}'
+) PARTITION BY intDiv(first_access_block, 1000000)
+ORDER BY (address);
+""",
+    'erc721': """
+CREATE TABLE default.erc721_contracts on cluster '{cluster}' AS default.erc721_contracts_local
+ENGINE = Distributed('{cluster}', default, erc721_contracts_local, cityHash64(address));
+"""
+}
+
+### INSERT TABLES ###
+INSERT_QUERIES = {
+    'accounts_lifespan_v2': """
+    INSERT INTO default.accounts_lifespan_v2
+    SELECT 
+        address,
+        lifespan,
+        last_access_block,
+        first_access_block
+    FROM default.accounts_lifespan_old a
+    GLOBAL INNER JOIN default.reth_plain_accounts r
+        ON a.address = r.address
+    """,
+    'contracts_grouped': """
+INSERT INTO default.contracts_grouped
+WITH storage_stats AS (
+    SELECT 
+        address,
+        COUNT(*) as total_storage_slots,
+        MIN(lifespan) as min_slot_lifespan,
+        MAX(lifespan) as max_slot_lifespan,
+        AVG(lifespan) as avg_slot_lifespan,
+        quantile(0.25)(lifespan) as q25_slot_lifespan,
+        quantile(0.5)(lifespan) as q50_slot_lifespan,
+        quantile(0.75)(lifespan) as q75_slot_lifespan,
+        quantile(0.90)(lifespan) as q90_slot_lifespan,
+        quantile(0.95)(lifespan) as q95_slot_lifespan,
+        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as zero_lifespan_slots
+    FROM default.storage_lifespan FINAL
+    GROUP BY address
+)
+SELECT 
+    address,
+    total_storage_slots,
+    min_slot_lifespan,
+    max_slot_lifespan,
+    avg_slot_lifespan,
+    q25_slot_lifespan,
+    q50_slot_lifespan,
+    q75_slot_lifespan,
+    q90_slot_lifespan,
+    q95_slot_lifespan,
+    zero_lifespan_slots,
+    zero_lifespan_slots * 100.0 / total_storage_slots as zero_lifespan_percentage,
+    total_storage_slots - zero_lifespan_slots as non_zero_lifespan_slots,
+    (total_storage_slots - zero_lifespan_slots) * 100.0 / total_storage_slots as non_zero_lifespan_percentage
+FROM storage_stats
+""",
+    'contracts': """
+INSERT INTO default.contracts
+WITH contract_info AS (
+    SELECT 
+        DISTINCT contract_address as address,
+        min(n_code_bytes) as n_code_bytes
+    FROM default.canonical_execution_contracts FINAL
+    GROUP BY contract_address
+    HAVING n_code_bytes > 0
+),
+contracts_with_lifespan AS (
+    SELECT
+        al.address,
+        al.lifespan,
+        al.last_access_block,
+        al.first_access_block,
+        ci.n_code_bytes
+    FROM default.accounts_lifespan_v2 as al
+    GLOBAL INNER JOIN contract_info as ci ON al.address = ci.address
+),
+SELECT 
+    cwfa.address,
+    cwfa.n_code_bytes,
+    cwfa.last_access_block,
+    cwfa.first_access_block,
+    cwfa.lifespan,
+    cg.total_storage_slots,
+    cg.min_slot_lifespan,
+    cg.max_slot_lifespan,
+    cg.avg_slot_lifespan,
+    cg.q25_slot_lifespan,
+    cg.q50_slot_lifespan,
+    cg.q75_slot_lifespan,
+    cg.q90_slot_lifespan,
+    cg.q95_slot_lifespan,
+    cg.zero_lifespan_slots,
+    cg.zero_lifespan_percentage,
+    cg.non_zero_lifespan_slots,
+    cg.non_zero_lifespan_percentage
+FROM contracts_with_lifespan as cwfa
+GLOBAL LEFT JOIN default.contracts_grouped as cg 
+    ON cwfa.address = cg.address
+""",
+    'eoa': """
+INSERT INTO default.eoa
+SELECT 
+    al.address,
+    al.lifespan,
+    al.last_access_block,
+    al.first_access_block
+FROM default.accounts_lifespan_v2 as al
+GLOBAL ANTI JOIN default.contracts as c ON al.address = c.address
+""",
+    'erc20': """
+INSERT INTO default.erc20_contracts
+WITH erc20_addresses AS (
+    SELECT DISTINCT erc20 as address
+    FROM default.canonical_execution_erc20_transfers FINAL
+),
+erc20_with_lifespan AS (
+    SELECT 
+        al.address, 
+        al.lifespan,
+        al.last_access_block,
+        al.first_access_block
+    FROM default.accounts_lifespan_v2 as al
+    GLOBAL INNER JOIN erc20_addresses as ea ON al.address = ea.address
+),
+SELECT 
+    ewfa.address, 
+    ewfa.lifespan,
+    ewfa.last_access_block,
+    ewfa.first_access_block,
+    cg.total_storage_slots,
+    cg.min_slot_lifespan,
+    cg.max_slot_lifespan,
+    cg.avg_slot_lifespan,
+    cg.q25_slot_lifespan,
+    cg.q50_slot_lifespan,
+    cg.q75_slot_lifespan,
+    cg.q90_slot_lifespan,
+    cg.q95_slot_lifespan,
+    cg.zero_lifespan_slots,
+    cg.zero_lifespan_percentage,
+    cg.non_zero_lifespan_slots,
+    cg.non_zero_lifespan_percentage
+FROM erc20_with_lifespan as ewfa
+GLOBAL LEFT JOIN default.contracts_grouped as cg 
+    ON ewfa.address = cg.address
+""",
+    'erc721': """
+INSERT INTO default.erc721_contracts
+WITH erc721_addresses AS (
+    SELECT DISTINCT erc20 as address  -- Note: column is named 'erc20' in the schema
+    FROM default.canonical_execution_erc721_transfers FINAL
+),
+erc721_with_lifespan AS (
+    SELECT 
+        al.address, 
+        al.lifespan,
+        al.last_access_block,
+        al.first_access_block
+    FROM default.accounts_lifespan_v2 as al
+    GLOBAL INNER JOIN erc721_addresses as ea ON al.address = ea.address
+),
+SELECT 
+    ewfa.address, 
+    ewfa.lifespan, 
+    ewfa.first_access_block,
+    cg.total_storage_slots,
+    cg.min_slot_lifespan,
+    cg.max_slot_lifespan,
+    cg.avg_slot_lifespan,
+    cg.q25_slot_lifespan,
+    cg.q50_slot_lifespan,
+    cg.q75_slot_lifespan,
+    cg.q90_slot_lifespan,
+    cg.q95_slot_lifespan,
+    cg.zero_lifespan_slots,
+    cg.zero_lifespan_percentage,
+    cg.non_zero_lifespan_slots,
+    cg.non_zero_lifespan_percentage
+FROM erc721_with_first_access as ewfa
+GLOBAL LEFT JOIN default.contracts_grouped as cg 
+    ON ewfa.address = cg.address
+"""
+}
+
+def process_table(table_name, local_table, distributed_table, insert_query):
+    """Process a table by dropping, creating, and inserting data"""
+    needs_processing = should_process_table(table_name, FORCE_RECREATE)
+    
+    if needs_processing:
+        print(f"\n=== Processing {table_name.title()} Table ===")
+        
+        # Drop existing tables
+        print(f"Dropping existing {table_name} tables...")
+        drop_queries = [DROP_QUERIES[local_table], DROP_QUERIES[distributed_table]]
+        for query in drop_queries:
+            try:
+                run_query(query)
+                print("✓ Drop query executed successfully")
+            except Exception as e:
+                print(f"✗ Drop query failed: {e}")
+        
+        # Create new tables
+        print(f"Creating {table_name} tables...")
+        create_queries = [CREATE_QUERIES[local_table], CREATE_QUERIES[distributed_table]]
+        for query in create_queries:
+            try:
+                run_query(query)
+                print("✓ Create query executed successfully")
+            except Exception as e:
+                print(f"✗ Create query failed: {e}")
+        
+        # Insert data
+        print(f"Inserting {table_name} data...")
+        try:
+            run_query(insert_query)
+            new_count = check_table_exists_and_count(table_name)
+            print(f"✓ Insert completed - {new_count:,} {table_name} inserted")
+        except Exception as e:
+            print(f"✗ Insert query failed: {e}")
+    else:
+        print(f"{table_name.title()} table processing skipped")
+
+def setup_all_tables():
+    """Setup all required tables for analysis"""
+    print("=== Checking Table Status ===")
+    
+    # Check status
+    accounts_lifespan_v2_needs_processing = should_process_table("accounts_lifespan_v2", FORCE_RECREATE)
+    contracts_grouped_needs_processing = should_process_table("contracts_grouped", FORCE_RECREATE)
+    contracts_needs_processing = should_process_table("contracts", FORCE_RECREATE)
+    eoa_needs_processing = should_process_table("eoa", FORCE_RECREATE)
+    erc20_needs_processing = should_process_table("erc20_contracts", FORCE_RECREATE)
+    erc721_needs_processing = should_process_table("erc721_contracts", FORCE_RECREATE)
+    
+    # Process each table
+    if accounts_lifespan_v2_needs_processing:
+        process_table("accounts_lifespan_v2", "accounts_lifespan_v2_local", "accounts_lifespan_v2", 
+                     INSERT_QUERIES["accounts_lifespan_v2"])
+    
+    if contracts_grouped_needs_processing:
+        process_table("contracts_grouped", "contracts_grouped_local", "contracts_grouped", 
+                     INSERT_QUERIES["contracts_grouped"])
+    
+    if contracts_needs_processing:
+        process_table("contracts", "contracts_local", "contracts", 
+                     INSERT_QUERIES["contracts"])
+    
+    if eoa_needs_processing:
+        process_table("eoa", "eoa_local", "eoa", 
+                     INSERT_QUERIES["eoa"])
+    
+    if erc20_needs_processing:
+        process_table("erc20_contracts", "erc20_local", "erc20", 
+                     INSERT_QUERIES["erc20"])
+    
+    if erc721_needs_processing:
+        process_table("erc721_contracts", "erc721_local", "erc721", 
+                     INSERT_QUERIES["erc721"])
+    
+    # Final status
+    print("\n=== Final Table Status ===")
+    contracts_final_count = check_table_exists_and_count("contracts")
+    eoa_final_count = check_table_exists_and_count("eoa")
+    erc20_final_count = check_table_exists_and_count("erc20_contracts")
+    erc721_final_count = check_table_exists_and_count("erc721_contracts")
+    print(f"Contracts table: {contracts_final_count:,} rows")
+    print(f"EOA table: {eoa_final_count:,} rows")
+    print(f"ERC20 table: {erc20_final_count:,} rows")
+    print(f"ERC721 table: {erc721_final_count:,} rows") 
+
+# %% DB UTILS
+def run_query(query):
+    """Execute a query and return results as a pandas DataFrame"""
+    with ENGINE.connect() as conn:
+        result = conn.execute(text(query))
+        return pd.DataFrame(result.fetchall(), columns=result.keys())
+
+def check_table_exists_and_count(table_name):
+    """Check if table exists and return row count. Returns 0 if table doesn't exist."""
+    try:
+        # Check if table exists
+        check_query = f"SELECT COUNT(*) as count FROM default.{table_name}"
+        result = run_query(check_query)
+        return result['count'].iloc[0]
+    except Exception as e:
+        print(f"Table {table_name} does not exist or error occurred: {e}")
+        return 0
+
+def should_process_table(table_name, force=False):
+    """Determine if table processing should proceed based on existence and force flag."""
+    if force:
+        print(f"Force flag enabled - will recreate {table_name}")
+        return True
+    
+    count = check_table_exists_and_count(table_name)
+    if count > 0:
+        print(f"Table {table_name} already exists with {count:,} rows - skipping")
+        return False
+    elif count == 0:
+        print(f"Table {table_name} is empty or doesn't exist - will create/populate")
+        return True 
+
+# %% DATA ANALYSIS TOOLS
+def get_contract_stats():
+    """Get basic contract lifespan statistics"""
+    query = """
+    SELECT 
+        COUNT(*) as total_contracts,
+        MIN(lifespan) as min_lifespan,
+        MAX(lifespan) as max_lifespan,
+        AVG(lifespan) as avg_lifespan,
+        quantile(0.25)(lifespan) as q25_lifespan,
+        quantile(0.5)(lifespan) as q50_lifespan,
+        quantile(0.75)(lifespan) as q75_lifespan,
+        quantile(0.90)(lifespan) as q90_lifespan,
+        quantile(0.95)(lifespan) as q95_lifespan,
+        quantile(0.99)(lifespan) as q99_lifespan
+    FROM default.contracts
+    """
+    return run_query(query)
+
+def get_eoa_stats():
+    """Get basic EOA lifespan statistics"""
+    query = """
+    SELECT 
+        COUNT(*) as total_accounts,
+        MIN(lifespan) as min_lifespan,
+        MAX(lifespan) as max_lifespan,
+        AVG(lifespan) as avg_lifespan,
+        quantile(0.25)(lifespan) as q25_lifespan,
+        quantile(0.5)(lifespan) as q50_lifespan,
+        quantile(0.75)(lifespan) as q75_lifespan,
+        quantile(0.90)(lifespan) as q90_lifespan,
+        quantile(0.95)(lifespan) as q95_lifespan,
+        quantile(0.99)(lifespan) as q99_lifespan
+    FROM default.eoa
+    """
+    return run_query(query)
+
+def get_erc20_stats():
+    """Get basic ERC20 lifespan statistics"""
+    query = """
+    SELECT
+        COUNT(*) as total_accounts,
+        MIN(al.lifespan) as min_lifespan,
+        MAX(al.lifespan) as max_lifespan,
+        AVG(al.lifespan) as avg_lifespan,
+        quantile(0.25)(al.lifespan) as q25_lifespan,
+        quantile(0.5)(al.lifespan) as q50_lifespan,
+        quantile(0.75)(al.lifespan) as q75_lifespan,
+        quantile(0.90)(al.lifespan) as q90_lifespan,
+        quantile(0.95)(al.lifespan) as q95_lifespan,
+        quantile(0.99)(al.lifespan) as q99_lifespan
+    FROM default.erc20_contracts as al
+    """
+    return run_query(query)
+
+def get_erc721_stats():
+    """Get basic ERC721 lifespan statistics"""
+    query = """
+    SELECT
+        COUNT(*) as total_accounts,
+        MIN(al.lifespan) as min_lifespan,
+        MAX(al.lifespan) as max_lifespan,
+        AVG(al.lifespan) as avg_lifespan,
+        quantile(0.25)(al.lifespan) as q25_lifespan,
+        quantile(0.5)(al.lifespan) as q50_lifespan,
+        quantile(0.75)(al.lifespan) as q75_lifespan,
+        quantile(0.90)(al.lifespan) as q90_lifespan,
+        quantile(0.95)(al.lifespan) as q95_lifespan,
+        quantile(0.99)(al.lifespan) as q99_lifespan
+    FROM default.erc721_contracts as al
+    """
+    return run_query(query)
+
+def get_zero_lifespan_counts(table_name, account_type):
+    """Get zero lifespan counts for a specific table"""
+    query = f"""
+    SELECT COUNT(*) as count
+    FROM default.{table_name}
+    WHERE lifespan = 0
+    """
+    return run_query(query)
+
+def get_distribution_data(table_name, bin_size=1000):
+    """Get lifespan distribution data for plotting"""
+    query = f"""
+    SELECT 
+        FLOOR(lifespan / {bin_size}) * {bin_size} as lifespan_bin,
+        COUNT(*) as count
+    FROM default.{table_name}
+    GROUP BY lifespan_bin
+    ORDER BY lifespan_bin
+    """
+    return run_query(query)
+
+def get_temporal_analysis(table_name, account_type):
+    """Get temporal analysis by era for any account type"""
+    query = f"""
+    WITH era_definitions AS (
+        SELECT 
+            *,
+            CASE 
+                WHEN first_access_block < 200000 THEN 'Genesis (0-200k)'
+                WHEN first_access_block < 1150000 THEN 'Frontier Thawing (200k-1.15M)' 
+                WHEN first_access_block < 1920000 THEN 'Homestead (1.15M-1.92M)'
+                WHEN first_access_block < 2463000 THEN 'DAO Fork (1.92M-2.463M)'
+                WHEN first_access_block < 2675000 THEN 'Tangerine Whistle (2.463M-2.675M)'
+                WHEN first_access_block < 4370000 THEN 'Spurious Dragon (2.675M-4.37M)'
+                WHEN first_access_block < 7280000 THEN 'Byzantine (4.37M-7.28M)'
+                WHEN first_access_block < 9069000 THEN 'Constantinople (7.28M-9.069M)'
+                WHEN first_access_block < 9200000 THEN 'Istanbul (9.069M-9.2M)'
+                WHEN first_access_block < 12244000 THEN 'Muir Glacier (9.2M-12.24M)'
+                WHEN first_access_block < 12965000 THEN 'Berlin (12.24M-12.96M)'
+                WHEN first_access_block < 13773000 THEN 'London (12.96M-13.77M)'
+                WHEN first_access_block < 15050000 THEN 'Arrow Glacier (13.77M-15.05M)'
+                WHEN first_access_block < 15537394 THEN 'Gray Glacier (15.05M-15.53M)'
+                WHEN first_access_block < 17034870 THEN 'Paris (The Merge) (15.53M-17.03M)'
+                WHEN first_access_block < 19426587 THEN 'Shapella (17.03M-19.42M)'
+                WHEN first_access_block < 22431084 THEN 'Dencun (19.42M-22.43M)'
+                ELSE 'Invalid'
+            END as creation_era,
+            CASE 
+                WHEN first_access_block < 200000 THEN 0
+                WHEN first_access_block < 1150000 THEN 200000
+                WHEN first_access_block < 1920000 THEN 1150000
+                WHEN first_access_block < 2463000 THEN 1920000
+                WHEN first_access_block < 2675000 THEN 2463000
+                WHEN first_access_block < 4370000 THEN 2675000
+                WHEN first_access_block < 7280000 THEN 4370000
+                WHEN first_access_block < 9069000 THEN 7280000
+                WHEN first_access_block < 9200000 THEN 9069000
+                WHEN first_access_block < 12244000 THEN 9200000
+                WHEN first_access_block < 12965000 THEN 12244000
+                WHEN first_access_block < 13773000 THEN 12965000
+                WHEN first_access_block < 15050000 THEN 13773000
+                WHEN first_access_block < 15537394 THEN 15050000
+                WHEN first_access_block < 17034870 THEN 15537394
+                WHEN first_access_block < 19426587 THEN 17034870
+                WHEN first_access_block < 22431084 THEN 19426587
+                ELSE -1
+            END as block_start,
+            CASE 
+                WHEN first_access_block < 200000 THEN 199999
+                WHEN first_access_block < 1150000 THEN 1149999
+                WHEN first_access_block < 1920000 THEN 1919999
+                WHEN first_access_block < 2463000 THEN 2462999
+                WHEN first_access_block < 2675000 THEN 2674999
+                WHEN first_access_block < 4370000 THEN 4369999
+                WHEN first_access_block < 7280000 THEN 7279999
+                WHEN first_access_block < 9069000 THEN 9068999
+                WHEN first_access_block < 9200000 THEN 9199999
+                WHEN first_access_block < 12244000 THEN 12243999
+                WHEN first_access_block < 12965000 THEN 12964999
+                WHEN first_access_block < 13773000 THEN 13772999
+                WHEN first_access_block < 15050000 THEN 15049999
+                WHEN first_access_block < 15537394 THEN 15537393
+                WHEN first_access_block < 17034870 THEN 17034869
+                WHEN first_access_block < 19426587 THEN 19426586
+                WHEN first_access_block < 22431084 THEN 22431083
+                ELSE -1
+            END as block_end
+        FROM default.{table_name}
+    )
+    SELECT 
+        creation_era,
+        block_start,
+        block_end,
+        (block_end - block_start + 1) as block_range,
+        COUNT(*) as account_count,
+        COUNT(*) / (block_end - block_start + 1) as accounts_per_block,
+        MIN(lifespan) as min_lifespan,
+        MAX(lifespan) as max_lifespan,
+        quantile(0.25)(lifespan) as p25_lifespan,
+        quantile(0.5)(lifespan) as p50_lifespan,
+        quantile(0.75)(lifespan) as p75_lifespan,
+        quantile(0.90)(lifespan) as p90_lifespan
+    FROM era_definitions
+    GROUP BY creation_era, block_start, block_end
+    ORDER BY 
+        CASE 
+            WHEN creation_era = 'Genesis (0-200k)' THEN 1
+            WHEN creation_era = 'Frontier Thawing (200k-1.15M)' THEN 2
+            WHEN creation_era = 'Homestead (1.15M-1.92M)' THEN 3
+            WHEN creation_era = 'DAO Fork (1.92M-2.463M)' THEN 4
+            WHEN creation_era = 'Tangerine Whistle (2.463M-2.675M)' THEN 5
+            WHEN creation_era = 'Spurious Dragon (2.675M-4.37M)' THEN 6
+            WHEN creation_era = 'Byzantine (4.37M-7.28M)' THEN 7
+            WHEN creation_era = 'Constantinople (7.28M-9.069M)' THEN 8
+            WHEN creation_era = 'Istanbul (9.069M-9.2M)' THEN 9
+            WHEN creation_era = 'Muir Glacier (9.2M-12.24M)' THEN 10
+            WHEN creation_era = 'Berlin (12.24M-12.96M)' THEN 11
+            WHEN creation_era = 'London (12.96M-13.77M)' THEN 12
+            WHEN creation_era = 'Arrow Glacier (13.77M-15.05M)' THEN 13
+            WHEN creation_era = 'Gray Glacier (15.05M-15.53M)' THEN 14
+            WHEN creation_era = 'Paris (The Merge) (15.53M-17.03M)' THEN 15
+            WHEN creation_era = 'Shapella (17.03M-19.42M)' THEN 16
+            WHEN creation_era = 'Dencun (19.42M-22.43M)' THEN 17
+            ELSE 18
+        END
+    """
+    return run_query(query)
+
+def get_zero_lifespan_timeline_analysis(table_name, account_type):
+    """Get zero lifespan analysis by timeline for any account type"""
+    query = f"""
+    WITH era_definitions AS (
+        SELECT 
+            *,
+            CASE 
+                WHEN first_access_block < 200000 THEN 'Genesis (0-200k)'
+                WHEN first_access_block < 1150000 THEN 'Frontier Thawing (200k-1.15M)' 
+                WHEN first_access_block < 1920000 THEN 'Homestead (1.15M-1.92M)'
+                WHEN first_access_block < 2463000 THEN 'DAO Fork (1.92M-2.463M)'
+                WHEN first_access_block < 2675000 THEN 'Tangerine Whistle (2.463M-2.675M)'
+                WHEN first_access_block < 4370000 THEN 'Spurious Dragon (2.675M-4.37M)'
+                WHEN first_access_block < 7280000 THEN 'Byzantine (4.37M-7.28M)'
+                WHEN first_access_block < 9069000 THEN 'Constantinople (7.28M-9.069M)'
+                WHEN first_access_block < 9200000 THEN 'Istanbul (9.069M-9.2M)'
+                WHEN first_access_block < 11052284 THEN 'Muir Glacier (9.2M-11.05M)'
+                WHEN first_access_block < 12965000 THEN 'Berlin (11.05M-12.96M)'
+                WHEN first_access_block < 13773000 THEN 'London (12.96M-13.77M)'
+                WHEN first_access_block < 15050000 THEN 'Arrow Glacier (13.77M-15.05M)'
+                WHEN first_access_block < 15537394 THEN 'Gray Glacier (15.05M-15.53M)'
+                WHEN first_access_block < 17034870 THEN 'Paris (The Merge) (15.53M-17.03M)'
+                WHEN first_access_block < 19426587 THEN 'Shapella (17.03M-19.42M)'
+                WHEN first_access_block < 22431084 THEN 'Dencun (19.42M-22.43M)'
+                ELSE 'Invalid'
+            END as creation_era,
+            CASE 
+                WHEN first_access_block < 200000 THEN 0
+                WHEN first_access_block < 1150000 THEN 200000
+                WHEN first_access_block < 1920000 THEN 1150000
+                WHEN first_access_block < 2463000 THEN 1920000
+                WHEN first_access_block < 2675000 THEN 2463000
+                WHEN first_access_block < 4370000 THEN 2675000
+                WHEN first_access_block < 7280000 THEN 4370000
+                WHEN first_access_block < 9069000 THEN 7280000
+                WHEN first_access_block < 9200000 THEN 9069000
+                WHEN first_access_block < 11052284 THEN 9200000
+                WHEN first_access_block < 12965000 THEN 11052284
+                WHEN first_access_block < 13773000 THEN 12965000
+                WHEN first_access_block < 15050000 THEN 13773000
+                WHEN first_access_block < 15537394 THEN 15050000
+                WHEN first_access_block < 17034870 THEN 15537394
+                WHEN first_access_block < 19426587 THEN 17034870
+                WHEN first_access_block < 22431084 THEN 19426587
+                ELSE -1
+            END as block_start,
+            CASE 
+                WHEN first_access_block < 200000 THEN 199999
+                WHEN first_access_block < 1150000 THEN 1149999
+                WHEN first_access_block < 1920000 THEN 1919999
+                WHEN first_access_block < 2463000 THEN 2462999
+                WHEN first_access_block < 2675000 THEN 2674999
+                WHEN first_access_block < 4370000 THEN 4369999
+                WHEN first_access_block < 7280000 THEN 7279999
+                WHEN first_access_block < 9069000 THEN 9068999
+                WHEN first_access_block < 9200000 THEN 9199999
+                WHEN first_access_block < 11052284 THEN 11052283
+                WHEN first_access_block < 12965000 THEN 12964999
+                WHEN first_access_block < 13773000 THEN 13772999
+                WHEN first_access_block < 15050000 THEN 15049999
+                WHEN first_access_block < 15537394 THEN 15537393
+                WHEN first_access_block < 17034870 THEN 17034869
+                WHEN first_access_block < 19426587 THEN 19426586
+                WHEN first_access_block < 22431084 THEN 22431083
+                ELSE -1
+            END as block_end
+        FROM default.{table_name}
+    )
+    SELECT 
+        creation_era,
+        block_start,
+        block_end,
+        (block_end - block_start + 1) as block_range,
+        COUNT(*) as total_{account_type},
+        COUNT(*) / (block_end - block_start + 1) as accounts_per_block,
+        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as zero_lifespan_{account_type},
+        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) * 100.0 / COUNT(*) as zero_lifespan_percentage,
+        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) / (block_end - block_start + 1) as zero_lifespan_accounts_per_block,
+        COUNT(*) - SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as non_zero_lifespan_{account_type},
+        (COUNT(*) - SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END)) / (block_end - block_start + 1) as non_zero_lifespan_accounts_per_block,
+        AVG(CASE WHEN lifespan > 0 THEN lifespan ELSE NULL END) as avg_non_zero_lifespan,
+        quantile(0.5)(CASE WHEN lifespan > 0 THEN lifespan ELSE NULL END) as median_non_zero_lifespan
+    FROM era_definitions
+    GROUP BY creation_era, block_start, block_end
+    ORDER BY 
+        CASE 
+            WHEN creation_era = 'Genesis (0-200k)' THEN 1
+            WHEN creation_era = 'Frontier Thawing (200k-1.15M)' THEN 2
+            WHEN creation_era = 'Homestead (1.15M-1.92M)' THEN 3
+            WHEN creation_era = 'DAO Fork (1.92M-2.463M)' THEN 4
+            WHEN creation_era = 'Tangerine Whistle (2.463M-2.675M)' THEN 5
+            WHEN creation_era = 'Spurious Dragon (2.675M-4.37M)' THEN 6
+            WHEN creation_era = 'Byzantine (4.37M-7.28M)' THEN 7
+            WHEN creation_era = 'Constantinople (7.28M-9.069M)' THEN 8
+            WHEN creation_era = 'Istanbul (9.069M-9.2M)' THEN 9
+            WHEN creation_era = 'Muir Glacier (9.2M-11.05M)' THEN 10
+            WHEN creation_era = 'Berlin (11.05M-12.96M)' THEN 11
+            WHEN creation_era = 'London (12.96M-13.77M)' THEN 12
+            WHEN creation_era = 'Arrow Glacier (13.77M-15.05M)' THEN 13
+            WHEN creation_era = 'Gray Glacier (15.05M-15.53M)' THEN 14
+            WHEN creation_era = 'Paris (The Merge) (15.53M-17.03M)' THEN 15
+            WHEN creation_era = 'Shapella (17.03M-19.42M)' THEN 16
+            WHEN creation_era = 'Dencun (19.42M-22.43M)' THEN 17
+            ELSE 18
+        END
+    """
+    return run_query(query)
+
+def get_contract_size_analysis():
+    """Get contract lifespan analysis by size category"""
+    query = """
+    SELECT 
+        CASE 
+            WHEN n_code_bytes <= 1023 THEN 'Tiny (<1KiB)'
+            WHEN n_code_bytes <= 5119 THEN 'Small (1-5KiB)'  
+            WHEN n_code_bytes <= 10239 THEN 'Medium (5-10KiB)'
+            WHEN n_code_bytes <= 20479 THEN 'Large (10-20KiB)'
+            ELSE 'Very Large (20-24KiB)'
+        END as size_category,
+        COUNT(*) as contract_count,
+        MIN(lifespan) as min_lifespan,
+        MAX(lifespan) as max_lifespan,
+        AVG(lifespan) as avg_lifespan,
+        quantile(0.25)(lifespan) as q25_lifespan,
+        quantile(0.5)(lifespan) as median_lifespan,
+        quantile(0.75)(lifespan) as q75_lifespan,
+        quantile(0.90)(lifespan) as q90_lifespan,
+        quantile(0.95)(lifespan) as q95_lifespan,
+        quantile(0.99)(lifespan) as q99_lifespan,
+        MIN(n_code_bytes) as min_code_size,
+        MAX(n_code_bytes) as max_code_size,
+        -- Calculate percentage of contracts with lifespan = 0 for each category
+        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as zero_lifespan_count,
+        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) * 100.0 / COUNT(*) as zero_lifespan_percentage,
+        SUM(CASE WHEN lifespan > 0 THEN 1 ELSE 0 END) as non_zero_lifespan_count,
+        SUM(CASE WHEN lifespan > 0 THEN 1 ELSE 0 END) * 100.0 / COUNT(*) as non_zero_lifespan_percentage
+    FROM default.contracts
+    GROUP BY size_category
+    ORDER BY 
+        CASE 
+            WHEN size_category = 'Tiny (<1KiB)' THEN 1
+            WHEN size_category = 'Small (1-5KiB)' THEN 2
+            WHEN size_category = 'Medium (5-10KiB)' THEN 3
+            WHEN size_category = 'Large (10-20KiB)' THEN 4
+            WHEN size_category = 'Very Large (20-24KiB)' THEN 5
+            ELSE 6
+        END
+    """
+    return run_query(query)
+
+def get_storage_stats():
+    """Get storage slot lifespan statistics"""
+    query = """
+    SELECT 
+        COUNT(*) as total_storage_slots,
+        MIN(lifespan) as min_lifespan,
+        MAX(lifespan) as max_lifespan,
+        AVG(lifespan) as avg_lifespan,
+        median(lifespan) as median_lifespan,
+        quantile(0.25)(lifespan) as q25_lifespan,
+        quantile(0.75)(lifespan) as q75_lifespan,
+        quantile(0.90)(lifespan) as q90_lifespan,
+        quantile(0.95)(lifespan) as q95_lifespan,
+        quantile(0.99)(lifespan) as q99_lifespan
+    FROM default.storage_lifespan
+    """
+    return run_query(query)
+
+def get_storage_zero_lifespan_stats():
+    """Get number of storage slots with lifespan == 0"""
+    query = """
+    SELECT sum(zero_lifespan_slots) as count
+    FROM default.contracts
+    """
+    return run_query(query)
+
+def get_contracts_storage_usage():
+    """Get the number of contracts with and without storage slots"""
+    query = """
+    SELECT 
+        COUNT(*) as count,
+        SUM(CASE WHEN total_storage_slots > 0 THEN 1 ELSE 0 END) as contracts_with_storage_slots,
+        SUM(CASE WHEN total_storage_slots = 0 THEN 1 ELSE 0 END) as contracts_without_storage_slots
+    FROM default.contracts
+    """
+    return run_query(query)
+
+def get_token_contracts_data():
+    """Get ERC20 and ERC721 contract data for comparison"""
+    erc20_query = "SELECT * FROM default.erc20_contracts"
+    erc721_query = "SELECT * FROM default.erc721_contracts"
+    
+    erc20_df = run_query(erc20_query)
+    erc721_df = run_query(erc721_query)
+    
+    # Add token type column
+    erc20_df['token_type'] = 'ERC20'
+    erc721_df['token_type'] = 'ERC721'
+    
+    # Combine the dataframes
+    combined_df = pd.concat([erc20_df, erc721_df], ignore_index=True)
+    
+    return combined_df
+
+def test_connection():
+    """Test database connection"""
+    test_query = "SELECT max(block_number) FROM canonical_execution_nonce_reads;"
+    return run_query(test_query) 
+
+
+# %% VISUALIZATION TOOLS
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import warnings
+
+warnings.filterwarnings('ignore')
+
+# Set style for better visualizations
+plt.style.use('default')
+sns.set_palette("husl")
+plt.rcParams['figure.figsize'] = (12, 8)
+
+def plot_distribution_histogram(data_df, title, account_type, color='#627EEA'):
+    """Create a histogram for lifespan distribution"""
+    plt.figure(figsize=(14, 8))
+    plt.bar(data_df['lifespan_bin'], data_df['count'], 
+            width=900, alpha=0.8, edgecolor=color, color=color)
+    
+    plt.ylabel('Count (log scale)', fontsize=12)
+    plt.xlabel('Lifespan (blocks)', fontsize=12)
+    plt.title(title, fontsize=14, fontweight='bold')
+    plt.yscale('log')
+    plt.grid(True, alpha=0.3)
+    
+    # Add summary statistics as text
+    total_accounts = data_df['count'].sum()
+    plt.text(0.02, 0.98, f'Total {account_type}: {total_accounts:,}', 
+             transform=plt.gca().transAxes, fontsize=12, 
+             verticalalignment='top', bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
+    
+    plt.tight_layout()
+    plt.show()
+
+def create_boxplot_from_quantiles(df, title="Accounts Lifespan by Ethereum Network Upgrades"):
+    """Create boxplot using pre-calculated quantiles"""
+    plt.figure(figsize=(16, 10))
+    
+    # Prepare data for boxplot
+    era_names = df['creation_era'].tolist()
+    
+    # Create box plot data structure
+    boxplot_data = []
+    theoretical_max_lifespans = []
+    
+    for idx, row in df.iterrows():
+        # Create a simulated distribution based on quantiles
+        min_val = row['min_lifespan']
+        q25 = row['p25_lifespan'] 
+        median = row['p50_lifespan']
+        q75 = row['p75_lifespan']
+        q90 = row['p90_lifespan']
+        max_val = row['max_lifespan']
+        
+        # Calculate theoretical maximum lifespan
+        theoretical_max = CURRENT_MAX_BLOCK - row['block_start']
+        theoretical_max_lifespans.append(theoretical_max)
+        
+        # Create artificial data points that represent the distribution
+        artificial_data = [
+            min_val,
+            q25, q25, q25,  # More points at Q25
+            median, median, median, median, median,  # Most points at median
+            q75, q75, q75,  # More points at Q75
+            q90, q90,  # Some points at Q90
+            max_val
+        ]
+        
+        boxplot_data.append(artificial_data)
+    
+    # Create the boxplot
+    bp = plt.boxplot(boxplot_data, labels=era_names, patch_artist=True)
+    
+    # Customize the boxplot
+    for patch in bp['boxes']:
+        patch.set_facecolor('#627EEA')
+        patch.set_alpha(0.7)
+    
+    for element in ['whiskers', 'fliers', 'medians', 'caps']:
+        plt.setp(bp[element], color='#2E4BC6')
+    
+    # Add theoretical maximum lifespan as points only (no lines, but with legend)
+    x_positions = range(1, len(era_names) + 1)
+    plt.scatter(x_positions, theoretical_max_lifespans, color='red', s=20, alpha=0.8, 
+                zorder=5, label='Max Possible Lifespan')
+    
+    plt.ylabel('Lifespan (blocks)', fontsize=12)
+    plt.xlabel('Timeline', fontsize=12)
+    plt.title(title, fontsize=14, fontweight='bold')
+    plt.xticks(rotation=45)
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_accounts_per_block_comparison(contracts_df, eoa_df):
+    """Create a bar chart comparison of accounts per block"""
+    plt.figure(figsize=(16, 10))
+    
+    # Set up the bar positions
+    eras = contracts_df['creation_era'].tolist()
+    x_pos = np.arange(len(eras))
+    width = 0.35
+    
+    # Extract accounts_per_block data
+    contracts_accounts_per_block = contracts_df['accounts_per_block'].tolist()
+    eoa_accounts_per_block = eoa_df['accounts_per_block'].tolist()
+    
+    # Create the bars
+    bars1 = plt.bar(x_pos - width/2, contracts_accounts_per_block, width, 
+                    label='Contracts', color='#ff6b35', alpha=0.8)
+    bars2 = plt.bar(x_pos + width/2, eoa_accounts_per_block, width,
+                    label='EOAs', color='#627EEA', alpha=0.8)
+    
+    # Customize the chart
+    plt.xlabel('Ethereum Network Upgrade Eras', fontsize=12)
+    plt.ylabel('New accounts seen per block', fontsize=12)
+    plt.title('New Accounts Seen per Block: Contracts vs EOAs by Timeline', fontsize=14, fontweight='bold')
+    plt.xticks(x_pos, eras, rotation=45, ha='right')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    # Add value labels on bars
+    def add_value_labels(bars):
+        for bar in bars:
+            height = bar.get_height()
+            plt.text(bar.get_x() + bar.get_width()/2., height + height*0.01,
+                    f'{height:.3f}', ha='center', va='bottom', fontsize=8)
+    
+    add_value_labels(bars1)
+    add_value_labels(bars2)
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_zero_lifespan_timeline(timeline_df, account_type):
+    """Plot zero lifespan analysis by timeline"""
+    fig, ax1 = plt.subplots(figsize=(16, 10))
+    
+    # Prepare data
+    eras = timeline_df['creation_era'].tolist()
+    zero_percentages = timeline_df['zero_lifespan_percentage'].tolist()
+    accounts_per_block = timeline_df['accounts_per_block'].tolist()
+    
+    # Use the pre-calculated per-block metrics from the query
+    zero_per_block = timeline_df['zero_lifespan_accounts_per_block'].tolist()
+    non_zero_per_block = timeline_df['non_zero_lifespan_accounts_per_block'].tolist()
+    
+    # Set up positions and width for bars
+    x_pos = np.arange(len(eras))
+    width = 0.6
+    
+    # Create the stacked bars (accounts per block)
+    bars_zero = ax1.bar(x_pos, zero_per_block, width, 
+                       label=f'Zero Lifespan {account_type} per Block', color='#ff6b35', alpha=0.8)
+    bars_non_zero = ax1.bar(x_pos, non_zero_per_block, width, 
+                           bottom=zero_per_block, label=f'Non-Zero Lifespan {account_type} per Block', 
+                           color='#627EEA', alpha=0.8)
+    
+    # Customize the primary y-axis (accounts per block)
+    ax1.set_xlabel('Timeline', fontsize=12)
+    ax1.set_ylabel(f'{account_type} per Block', fontsize=12, color='black')
+    ax1.set_xticks(x_pos)
+    ax1.set_xticklabels(eras, rotation=45, ha='right')
+    ax1.tick_params(axis='y', labelcolor='black')
+    ax1.grid(True, alpha=0.3, axis='y')
+    
+    # Add percentage labels inside zero lifespan bars (if bar is large enough)
+    max_total_per_block = max(accounts_per_block)
+    
+    for i, (zero_pb, pct) in enumerate(zip(zero_per_block, zero_percentages)):
+        # Only add percentage label if the zero bar is tall enough (at least 3% of max height)
+        if zero_pb > max_total_per_block * 0.03:
+            ax1.text(i, zero_pb/2, f'{pct:.1f}%', 
+                    ha='center', va='center', fontsize=9, color='white', fontweight='bold')
+    
+    # Add total accounts per block labels above bars
+    for i, total_pb in enumerate(accounts_per_block):
+        ax1.text(i, total_pb + max_total_per_block * 0.01, f'{total_pb:.3f}', 
+                 ha='center', va='bottom', fontsize=10, fontweight='bold')
+    
+    # Title and legend
+    plt.title(f'Zero Lifespan {account_type} per Block by Timeline', 
+              fontsize=14, fontweight='bold', pad=20)
+    ax1.legend(loc='upper left')
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_contract_size_stacked_bar(size_df):
+    """Create stacked bar chart for contract size analysis"""
+    fig, ax = plt.subplots(figsize=(14, 10))
+    
+    # Prepare data
+    categories = size_df['size_category'].tolist()
+    zero_counts = size_df['zero_lifespan_count'].tolist()
+    non_zero_counts = (size_df['contract_count'] - size_df['zero_lifespan_count']).tolist()
+    zero_percentages = size_df['zero_lifespan_percentage'].tolist()
+    total_counts = size_df['contract_count'].tolist()
+    
+    # Set up positions and width for bars
+    x_pos = np.arange(len(categories))
+    width = 0.6
+    
+    # Create the stacked bars
+    bars_zero = ax.bar(x_pos, zero_counts, width, 
+                       label='Zero Lifespan Contracts', color='#ff6b35', alpha=0.8)
+    bars_non_zero = ax.bar(x_pos, non_zero_counts, width, 
+                           bottom=zero_counts, label='Non-Zero Lifespan Contracts', 
+                           color='#627EEA', alpha=0.8)
+    
+    # Customize the chart
+    ax.set_xlabel('Contract Size Category', fontsize=14)
+    ax.set_ylabel('Contract Count', fontsize=14)
+    ax.set_title('Zero vs Non-Zero Lifespan Contracts by Size Category', 
+                 fontsize=16, fontweight='bold', pad=20)
+    ax.set_xticks(x_pos)
+    ax.set_xticklabels(categories, rotation=45, ha='right', fontsize=12)
+    ax.tick_params(axis='y', labelsize=12)
+    ax.grid(True, alpha=0.3, axis='y')
+    
+    # Add percentage labels inside zero lifespan bars (if bar is large enough)
+    max_total = max(total_counts)
+    
+    for i, (zero_count, pct, total_count) in enumerate(zip(zero_counts, zero_percentages, total_counts)):
+        # Only add percentage label if the zero bar is tall enough (at least 3% of max height)
+        if zero_count > max_total * 0.03:
+            ax.text(i, zero_count/2, f'{pct:.1f}%', 
+                    ha='center', va='center', fontsize=11, color='white', fontweight='bold')
+    
+    # Add total count labels above bars
+    for i, total_count in enumerate(total_counts):
+        ax.text(i, total_count + max_total * 0.01, f'{total_count:,}', 
+                ha='center', va='bottom', fontsize=11, fontweight='bold')
+    
+    # Add legend
+    ax.legend(loc='upper right', fontsize=12)
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_storage_usage_pie_chart(storage_usage_df):
+    """Create pie chart showing contracts with vs without storage slots"""
+    plt.figure(figsize=(10, 8))
+    
+    # Data for pie chart
+    labels = ['With storage slot', 'Without storage slot']
+    sizes = [
+        storage_usage_df['contracts_with_storage_slots'].values[0],
+        storage_usage_df['contracts_without_storage_slots'].values[0]
+    ]
+    colors = ['#627EEA', '#ff6b35']
+    
+    # Create pie chart with custom autopct function to show both percentage and count
+    def autopct_format(pct):
+        absolute = int(pct/100.*sum(sizes))
+        return f'{pct:.1f}%\n({absolute:,})'
+    
+    wedges, texts, autotexts = plt.pie(sizes, labels=labels, colors=colors, autopct=autopct_format,
+                                       startangle=90)
+    
+    # Customize the text
+    for autotext in autotexts:
+        autotext.set_color('white')
+        autotext.set_fontweight('bold')
+        autotext.set_fontsize(12)
+    
+    for text in texts:
+        text.set_fontsize(12)
+        text.set_fontweight('bold')
+    
+    plt.title('Distribution of Contracts by Storage Usage', 
+              fontsize=16, fontweight='bold', pad=20)
+    
+    # Add total count as subtitle
+    total_contracts = storage_usage_df['count'].values[0]
+    plt.figtext(0.5, 0.02, f'Total Contracts: {total_contracts:,}', 
+                ha='center', fontsize=12, style='italic')
+    
+    plt.axis('equal')  # Equal aspect ratio ensures that pie is drawn as a circle
+    plt.tight_layout()
+    plt.show()
+
+def plot_token_storage_boxplot(combined_tokens_df):
+    """Create boxplot for total_storage_slots by token type"""
+    # Filter out contracts with null total_storage_slots for the boxplot
+    combined_tokens_filtered = combined_tokens_df.dropna(subset=['total_storage_slots'])
+    
+    plt.figure(figsize=(12, 8))
+    
+    # Prepare data for boxplot
+    erc20_storage = combined_tokens_filtered[combined_tokens_filtered['token_type'] == 'ERC20']['total_storage_slots']
+    erc721_storage = combined_tokens_filtered[combined_tokens_filtered['token_type'] == 'ERC721']['total_storage_slots']
+    
+    # Create boxplot
+    box_data = [erc20_storage, erc721_storage]
+    labels = ['ERC20', 'ERC721']
+    
+    bp = plt.boxplot(box_data, labels=labels, patch_artist=True, showfliers=True)
+    
+    # Customize the boxplot
+    colors = ['#627EEA', '#ff6b35']
+    for patch, color in zip(bp['boxes'], colors):
+        patch.set_facecolor(color)
+        patch.set_alpha(0.7)
+    
+    for element in ['whiskers', 'fliers', 'medians', 'caps']:
+        plt.setp(bp[element], color='#2E4BC6')
+    
+    plt.ylabel('Total Storage Slots (log scale)', fontsize=12)
+    plt.xlabel('Token Type', fontsize=12)
+    plt.title('Distribution of Storage Slots: ERC20 vs ERC721 Contracts', fontsize=14, fontweight='bold')
+    plt.yscale('log')
+    plt.grid(True, alpha=0.3, axis='y')
+    
+    # Add summary statistics as text
+    stats_text = f"ERC20: n={len(erc20_storage):,}, median={erc20_storage.median():.0f}\n"
+    stats_text += f"ERC721: n={len(erc721_storage):,}, median={erc721_storage.median():.0f}"
+    
+    plt.text(0.02, 0.98, stats_text, transform=plt.gca().transAxes, fontsize=10,
+             verticalalignment='top', bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_token_slot_lifespan_boxplot(combined_tokens_df):
+    """Create boxplot for median slot lifespan (q50_slot_lifespan) by token type"""
+    plt.figure(figsize=(12, 8))
+    
+    # Filter out contracts with null q50_slot_lifespan for the boxplot
+    combined_tokens_q50_filtered = combined_tokens_df.dropna(subset=['q50_slot_lifespan'])
+    
+    # Prepare data for boxplot
+    erc20_q50_lifespan = combined_tokens_q50_filtered[combined_tokens_q50_filtered['token_type'] == 'ERC20']['q50_slot_lifespan']
+    erc721_q50_lifespan = combined_tokens_q50_filtered[combined_tokens_q50_filtered['token_type'] == 'ERC721']['q50_slot_lifespan']
+    
+    # Create boxplot
+    box_data = [erc20_q50_lifespan, erc721_q50_lifespan]
+    labels = ['ERC20', 'ERC721']
+    
+    bp = plt.boxplot(box_data, labels=labels, patch_artist=True, showfliers=True)
+    
+    # Customize the boxplot
+    colors = ['#627EEA', '#ff6b35']
+    for patch, color in zip(bp['boxes'], colors):
+        patch.set_facecolor(color)
+        patch.set_alpha(0.7)
+    
+    for element in ['whiskers', 'fliers', 'medians', 'caps']:
+        plt.setp(bp[element], color='#2E4BC6')
+    
+    plt.ylabel('Median Slot Lifespan (blocks, log scale)', fontsize=12)
+    plt.xlabel('Token Type', fontsize=12)
+    plt.title('Distribution of Median Storage Slot Lifespan: ERC20 vs ERC721 Contracts', fontsize=14, fontweight='bold')
+    plt.yscale('log')
+    plt.grid(True, alpha=0.3, axis='y')
+    
+    # Add summary statistics as text
+    stats_text = f"ERC20: n={len(erc20_q50_lifespan):,}, median={erc20_q50_lifespan.median():.0f}\n"
+    stats_text += f"ERC721: n={len(erc721_q50_lifespan):,}, median={erc721_q50_lifespan.median():.0f}"
+    
+    plt.text(0.02, 0.98, stats_text, transform=plt.gca().transAxes, fontsize=10,
+             verticalalignment='top', bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
+    
+    plt.tight_layout()
+    plt.show()
+
+def print_summary_statistics(contracts_df, eoa_df):
+    """Print summary statistics for temporal analysis"""
+    print("\n=== Summary Statistics ===")
+    print(f"Total Contract Accounts: {contracts_df['account_count'].sum():,}")
+    print(f"Total EOA Accounts: {eoa_df['account_count'].sum():,}")
+    print(f"Average Contracts per Block (overall): {contracts_df['accounts_per_block'].mean():.6f}")
+    print(f"Average EOAs per Block (overall): {eoa_df['accounts_per_block'].mean():.6f}")
+    
+    # Show top 5 eras by activity
+    print(f"\nTop 5 Eras by Contract Creation Rate:")
+    top_contract_eras = contracts_df.nlargest(5, 'accounts_per_block')[['creation_era', 'accounts_per_block']]
+    for _, row in top_contract_eras.iterrows():
+        print(f"  {row['creation_era']}: {row['accounts_per_block']:.6f} contracts/block")
+    
+    print(f"\nTop 5 Eras by EOA Creation Rate:")
+    top_eoa_eras = eoa_df.nlargest(5, 'accounts_per_block')[['creation_era', 'accounts_per_block']]
+    for _, row in top_eoa_eras.iterrows():
+        print(f"  {row['creation_era']}: {row['accounts_per_block']:.6f} EOAs/block")
+
+def print_token_storage_statistics(combined_tokens_df):
+    """Print detailed statistics for token contract storage"""
+    combined_tokens_filtered = combined_tokens_df.dropna(subset=['total_storage_slots'])
+    
+    print("\n=== Storage Slot Statistics by Token Type ===")
+    
+    for token_type in ['ERC20', 'ERC721']:
+        data = combined_tokens_filtered[combined_tokens_filtered['token_type'] == token_type]['total_storage_slots']
+        
+        print(f"\n{token_type} Contracts:")
+        print(f"  Count: {len(data):,}")
+        print(f"  Mean: {data.mean():.2f}")
+        print(f"  Median: {data.median():.0f}")
+        print(f"  Min: {data.min():.0f}")
+        print(f"  Max: {data.max():.0f}")
+        print(f"  Q25: {data.quantile(0.25):.0f}")
+        print(f"  Q75: {data.quantile(0.75):.0f}")
+        print(f"  Std: {data.std():.2f}")
+
+def print_storage_usage_summary(storage_usage_df):
+    """Print contract storage usage summary"""
+    total_contracts = storage_usage_df['count'].values[0]
+    with_storage = storage_usage_df['contracts_with_storage_slots'].values[0]
+    without_storage = storage_usage_df['contracts_without_storage_slots'].values[0]
+    
+    print(f"\n=== Contract Storage Usage Summary ===")
+    print(f"Total Contracts: {total_contracts:,}")
+    print(f"Contracts with Storage: {with_storage:,} ({with_storage/total_contracts*100:.2f}%)")
+    print(f"Contracts without Storage: {without_storage:,} ({without_storage/total_contracts*100:.2f}%)") 
+
+#%%
+# ----------------------------------------------
+# ----------------MAIN EXECUTION----------------
+# ----------------------------------------------
 # %%
 # Test database connection
 print("\n=== Testing Database Connection ===")
