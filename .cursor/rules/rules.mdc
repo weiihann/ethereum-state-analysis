@@ -68,7 +68,8 @@ For **every** analysis task, ALWAYS structure your response in these explicit â€
 
 ### 5. Jupyter Notebook Habits
 - Use consistent colors for the charts
-- Always plot the chart individually. That is, no subplots.
+- Do not plot with subplots. I repeat, DO NOT PLOT WITH SUBPLOTS.
+- To create a cell, use `# %%`
 
 ---
 
