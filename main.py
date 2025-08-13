@@ -221,7 +221,7 @@ WITH storage_stats AS (
         quantile(0.90)(lifespan) as q90_slot_lifespan,
         quantile(0.95)(lifespan) as q95_slot_lifespan,
         SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as zero_lifespan_slots
-    FROM default.storage_lifespan FINAL
+    FROM default.storage_lifespan
     GROUP BY address
 )
 SELECT 
@@ -260,7 +260,7 @@ contracts_with_lifespan AS (
         ci.n_code_bytes
     FROM default.accounts_lifespan_v2 as al
     GLOBAL INNER JOIN contract_info as ci ON al.address = ci.address
-),
+)
 SELECT 
     cwfa.address,
     cwfa.n_code_bytes,
@@ -308,7 +308,7 @@ erc20_with_lifespan AS (
         al.first_access_block
     FROM default.accounts_lifespan_v2 as al
     GLOBAL INNER JOIN erc20_addresses as ea ON al.address = ea.address
-),
+)
 SELECT 
     ewfa.address, 
     ewfa.lifespan,
@@ -345,10 +345,11 @@ erc721_with_lifespan AS (
         al.first_access_block
     FROM default.accounts_lifespan_v2 as al
     GLOBAL INNER JOIN erc721_addresses as ea ON al.address = ea.address
-),
+)
 SELECT 
     ewfa.address, 
     ewfa.lifespan, 
+    ewfa.last_access_block,
     ewfa.first_access_block,
     cg.total_storage_slots,
     cg.min_slot_lifespan,
@@ -363,7 +364,7 @@ SELECT
     cg.zero_lifespan_percentage,
     cg.non_zero_lifespan_slots,
     cg.non_zero_lifespan_percentage
-FROM erc721_with_first_access as ewfa
+FROM erc721_with_lifespan as ewfa
 GLOBAL LEFT JOIN default.contracts_grouped as cg 
     ON ewfa.address = cg.address
 """
@@ -421,7 +422,7 @@ def setup_all_tables():
     
     # Process each table
     if accounts_lifespan_v2_needs_processing:
-        process_table("accounts_lifespan_v2", "accounts_lifespan_v2_local", "accounts_lifespan_v2", 
+        process_table("accounts_lifespan_v2", "accounts_lifespan_local_v2", "accounts_lifespan_v2", 
                      INSERT_QUERIES["accounts_lifespan_v2"])
     
     if contracts_grouped_needs_processing:
@@ -446,10 +447,16 @@ def setup_all_tables():
     
     # Final status
     print("\n=== Final Table Status ===")
+    
+    accounts_lifespan_v2_final_count = check_table_exists_and_count("accounts_lifespan_v2")
+    contracts_grouped_final_count = check_table_exists_and_count("contracts_grouped")
     contracts_final_count = check_table_exists_and_count("contracts")
     eoa_final_count = check_table_exists_and_count("eoa")
     erc20_final_count = check_table_exists_and_count("erc20_contracts")
     erc721_final_count = check_table_exists_and_count("erc721_contracts")
+
+    print(f"Accounts Lifespan V2 table: {accounts_lifespan_v2_final_count:,} rows")
+    print(f"Contracts Grouped table: {contracts_grouped_final_count:,} rows")
     print(f"Contracts table: {contracts_final_count:,} rows")
     print(f"EOA table: {eoa_final_count:,} rows")
     print(f"ERC20 table: {erc20_final_count:,} rows")
@@ -1333,7 +1340,7 @@ except Exception as e:
 # %%
 # Setup all required tables
 print("\n=== Setting Up Tables ===")
-setup_all_tables()
+setup_all_tables() # TODO: When recreating all the tables, because of replicas, we have to find a way to make sure the background insertions are done before proceeding with the next table
 
 # %%
 print("\n" + "="*50)

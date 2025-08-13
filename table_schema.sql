@@ -841,15 +841,15 @@ SELECT
 FROM default.canonical_execution_storage_diffs
 GROUP BY address, slot;
 
-
 CREATE TABLE default.accounts_lifespan_local_v2 on cluster '{cluster}' (
     address            String,
-    lifespan           UInt64
-) ENGINE = ReplicatedReplacingMergeTree(
+    lifespan           UInt64,
+    last_access_block  UInt64,
+    first_access_block UInt64
+) ENGINE = ReplicatedMergeTree(
     '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
-    '{replica}',
-    lifespan
-) PARTITION BY intDiv(lifespan, 1000000)
+    '{replica}'
+) PARTITION BY intDiv(first_access_block, 1000000)
 ORDER BY (address);
 
 CREATE TABLE default.accounts_lifespan_v2 on cluster '{cluster}' AS default.accounts_lifespan_local_v2
@@ -858,12 +858,13 @@ ENGINE = Distributed('{cluster}', default, accounts_lifespan_local_v2, cityHash6
 CREATE TABLE default.storage_lifespan_local on cluster '{cluster}' (
     address            String,
     slot               String,
-    lifespan           UInt64
-) ENGINE = ReplicatedReplacingMergeTree(
+    lifespan           UInt64,
+    last_access_block  UInt64,
+    first_access_block UInt64
+) ENGINE = ReplicatedMergeTree(
     '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
-    '{replica}',
-    lifespan
-) PARTITION BY intDiv(lifespan, 1000000)
+    '{replica}'
+) PARTITION BY intDiv(first_access_block, 1000000)
 ORDER BY (address, slot);
 
 CREATE TABLE default.storage_lifespan on cluster '{cluster}' AS default.storage_lifespan_local
