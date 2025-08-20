@@ -1530,11 +1530,423 @@ plot_zero_lifespan_timeline(temporal_contracts_df, "Contracts")
 plot_zero_lifespan_timeline(temporal_eoa_df, "EOAs")
 
 # %% Code Hash Analysis
+print("\n" + "="*50)
+print("CODE HASH ANALYSIS")
+print("="*50)
+
 # Load contracts by code hash into a dataframe
-# TODO: How many unique code hashes are there?
-# TODO: Gather top 5 code hashes by count, by q50_lifespan, by total_storage_slots
-# TODO: Analyze the lifespan for these code hashes
-# TODO: Analyze the storage slots for these code hashes
+print("\n=== Loading Code Hash Data ===")
+contracts_by_code_hash_df = run_query("SELECT * FROM default.contracts_by_code_hash")
+print(f"Loaded {len(contracts_by_code_hash_df):,} unique code hashes")
+
+# Add slots_per_contract column
+contracts_by_code_hash_df['slots_per_contract'] = contracts_by_code_hash_df['sum_total_storage_slots'] / contracts_by_code_hash_df['count']
+
+print("\n=== Code Hash Statistics ===")
+total_hashes = len(contracts_by_code_hash_df)
+total_contracts = contracts_by_code_hash_df['count'].sum()
+avg_contracts_per_hash = contracts_by_code_hash_df['count'].mean()
+print(f"Unique code hashes: {total_hashes:,}")
+print(f"Total contracts: {total_contracts:,}")
+print(f"Average contracts per code hash: {avg_contracts_per_hash:.2f}")
+
+# Top 5 code hashes by count
+print("\n=== Top 5 Code Hashes by Contract Count ===")
+top_by_count = contracts_by_code_hash_df.nlargest(5, 'count')[['code_hash', 'count', 'q50_lifespan', 'sum_total_storage_slots', 'slots_per_contract', 'zero_lifespan_percentage']]
+print(top_by_count)
+
+# Top 5 code hashes by median lifespan (only considering hashes with >= 100 contracts)
+print("\n=== Top 5 Code Hashes by Median Lifespan (min 100 contracts) ===")
+significant_hashes = contracts_by_code_hash_df[contracts_by_code_hash_df['count'] >= 100]
+top_by_lifespan = significant_hashes.nlargest(5, 'q50_lifespan')[['code_hash', 'count', 'q50_lifespan', 'sum_total_storage_slots', 'slots_per_contract', 'zero_lifespan_percentage']]
+print(top_by_lifespan)
+
+# Top 5 code hashes by total storage slots
+print("\n=== Top 5 Code Hashes by Total Storage Slots ===")
+top_by_storage = contracts_by_code_hash_df.nlargest(5, 'sum_total_storage_slots')[['code_hash', 'count', 'q50_lifespan', 'sum_total_storage_slots', 'slots_per_contract', 'zero_lifespan_percentage']]
+print(top_by_storage)
+
+# Top 5 code hashes by slots per contract
+print("\n=== Top 5 Code Hashes by Storage Slots per Contract ===")
+top_by_slots_per_contract = contracts_by_code_hash_df.nlargest(5, 'slots_per_contract')[['code_hash', 'count', 'q50_lifespan', 'sum_total_storage_slots', 'slots_per_contract', 'zero_lifespan_percentage']]
+print(top_by_slots_per_contract)
+
+# %% Deep State Analysis
+print("\n" + "="*60)
+print("DEEP STATE PATTERN ANALYSIS")
+print("="*60)
+
+# 1. Template vs Unique Implementation Analysis
+print("\n=== 1. TEMPLATE vs UNIQUE IMPLEMENTATION DOMINANCE ===")
+
+# Define template vs unique: Unique = count=1, Template = count>1
+contracts_by_code_hash_df['pattern_type'] = contracts_by_code_hash_df['count'].apply(lambda x: 'Unique' if x == 1 else 'Template')
+
+pattern_analysis = contracts_by_code_hash_df.groupby('pattern_type').agg({
+    'code_hash': 'count',
+    'count': 'sum',
+    'sum_total_storage_slots': 'sum',
+    'q50_lifespan': 'mean',
+    'zero_lifespan_percentage': 'mean'
+}).rename(columns={'code_hash': 'unique_patterns'})
+
+pattern_analysis['contract_percentage'] = (pattern_analysis['count'] / total_contracts * 100).round(2)
+pattern_analysis['storage_percentage'] = (pattern_analysis['sum_total_storage_slots'] / pattern_analysis['sum_total_storage_slots'].sum() * 100).round(2)
+
+print("State Dominance by Pattern Type:")
+print(pattern_analysis)
+
+print(f"\nKey Insights:")
+unique_contracts_pct = pattern_analysis.loc['Unique', 'contract_percentage'] if 'Unique' in pattern_analysis.index else 0
+template_contracts_pct = pattern_analysis.loc['Template', 'contract_percentage'] if 'Template' in pattern_analysis.index else 0
+
+unique_patterns = pattern_analysis.loc['Unique', 'unique_patterns'] if 'Unique' in pattern_analysis.index else 0
+template_patterns = pattern_analysis.loc['Template', 'unique_patterns'] if 'Template' in pattern_analysis.index else 0
+
+print(f"• Unique implementations: {unique_contracts_pct}% of contracts ({unique_patterns:,} unique patterns)")
+print(f"• Template-based contracts: {template_contracts_pct}% of contracts ({template_patterns:,} reused patterns)")
+print(f"• Template reuse efficiency: {(total_contracts - unique_patterns) / template_patterns:.1f} contracts per template pattern")
+
+# 2. State Size Contribution Analysis  
+print("\n=== 2. CODE PATTERNS DRIVING STATE SIZE ===")
+
+# Calculate cumulative state contribution
+contracts_sorted_by_storage = contracts_by_code_hash_df.sort_values('sum_total_storage_slots', ascending=False).copy()
+contracts_sorted_by_storage['cumulative_storage'] = contracts_sorted_by_storage['sum_total_storage_slots'].cumsum()
+contracts_sorted_by_storage['cumulative_storage_pct'] = (contracts_sorted_by_storage['cumulative_storage'] / contracts_sorted_by_storage['sum_total_storage_slots'].sum() * 100)
+
+# Find concentration thresholds
+top_10_storage_pct = contracts_sorted_by_storage.head(10)['cumulative_storage_pct'].iloc[-1]
+top_100_storage_pct = contracts_sorted_by_storage.head(100)['cumulative_storage_pct'].iloc[-1]
+top_1000_storage_pct = contracts_sorted_by_storage.head(1000)['cumulative_storage_pct'].iloc[-1]
+
+print("State Size Concentration:")
+print(f"• Top 10 code patterns control {top_10_storage_pct:.1f}% of total storage")
+print(f"• Top 100 code patterns control {top_100_storage_pct:.1f}% of total storage") 
+print(f"• Top 1,000 code patterns control {top_1000_storage_pct:.1f}% of total storage")
+
+print(f"\nTop 10 Storage-Heavy Patterns:")
+storage_heavy = contracts_sorted_by_storage.head(10)[['code_hash', 'count', 'sum_total_storage_slots', 'slots_per_contract', 'pattern_type']]
+storage_heavy['storage_pct'] = (storage_heavy['sum_total_storage_slots'] / contracts_sorted_by_storage['sum_total_storage_slots'].sum() * 100).round(2)
+print(storage_heavy)
+
+# 3. Contract Lifecycle Analysis by Median Lifespan
+print("\n=== 3. CONTRACT LIFECYCLE BY MEDIAN LIFESPAN ===")
+
+# Define lifecycle categories by median lifespan (1 year = 2628700 blocks)
+blocks_per_year = 2628700
+
+def categorize_lifespan(q50_lifespan):
+    """Categorize contracts by median lifespan in yearly intervals"""
+    if q50_lifespan == 0:
+        return '00 - Zero Lifespan'
+    elif q50_lifespan <= blocks_per_year:
+        return '01 - Up to 1 Year'
+    elif q50_lifespan <= 2 * blocks_per_year:
+        return '02 - 1 to 2 Years'
+    elif q50_lifespan <= 3 * blocks_per_year:
+        return '03 - 2 to 3 Years'
+    elif q50_lifespan <= 4 * blocks_per_year:
+        return '04 - 3 to 4 Years'
+    elif q50_lifespan <= 5 * blocks_per_year:
+        return '05 - 4 to 5 Years'
+    elif q50_lifespan <= 6 * blocks_per_year:
+        return '06 - 5 to 6 Years'
+    elif q50_lifespan <= 7 * blocks_per_year:
+        return '07 - 6 to 7 Years'
+    elif q50_lifespan <= 8 * blocks_per_year:
+        return '08 - 7 to 8 Years'
+    else:
+        return '09 - Over 8 Years'
+
+contracts_by_code_hash_df['lifecycle_category'] = contracts_by_code_hash_df['q50_lifespan'].apply(categorize_lifespan)
+
+lifecycle_analysis = contracts_by_code_hash_df.groupby('lifecycle_category').agg({
+    'code_hash': 'count',
+    'count': 'sum', 
+    'sum_total_storage_slots': 'sum',
+    'q50_lifespan': 'mean',
+    'zero_lifespan_percentage': 'mean'
+}).rename(columns={'code_hash': 'unique_patterns'})
+
+lifecycle_analysis['contract_percentage'] = (lifecycle_analysis['count'] / total_contracts * 100).round(2)
+lifecycle_analysis['storage_percentage'] = (lifecycle_analysis['sum_total_storage_slots'] / lifecycle_analysis['sum_total_storage_slots'].sum() * 100).round(2)
+
+# Sort by category order
+lifecycle_analysis = lifecycle_analysis.sort_index()
+
+print("Contract Lifecycle by Median Lifespan:")
+print(lifecycle_analysis)
+
+print(f"\nLifespan Distribution Insights:")
+for category in lifecycle_analysis.index:
+    patterns = lifecycle_analysis.loc[category, 'unique_patterns']
+    contracts = lifecycle_analysis.loc[category, 'contract_percentage']
+    storage = lifecycle_analysis.loc[category, 'storage_percentage']
+    avg_lifespan = lifecycle_analysis.loc[category, 'q50_lifespan']
+    print(f"• {category}: {patterns:,} patterns, {contracts}% contracts, {storage}% storage (avg: {avg_lifespan:,.0f} blocks)")
+
+# Show top patterns in each major category
+print(f"\n=== Top Patterns by Lifecycle Category ===")
+
+# Zero lifespan patterns
+zero_lifespan_patterns = contracts_by_code_hash_df[contracts_by_code_hash_df['lifecycle_category'] == '00 - Zero Lifespan'].nlargest(3, 'count')
+if len(zero_lifespan_patterns) > 0:
+    print(f"\nTop 3 Zero Lifespan Patterns:")
+    print(zero_lifespan_patterns[['code_hash', 'count', 'sum_total_storage_slots', 'zero_lifespan_percentage']])
+
+# Long-lived patterns (over 2 years)
+long_lived_patterns = contracts_by_code_hash_df[
+    contracts_by_code_hash_df['lifecycle_category'].isin([
+        '03 - 2 to 3 Years', '04 - 3 to 4 Years', '05 - 4 to 5 Years', 
+        '06 - 5 to 6 Years', '07 - 6 to 7 Years', '08 - 7 to 8 Years', '09 - Over 8 Years'
+    ])
+].nlargest(3, 'count')
+if len(long_lived_patterns) > 0:
+    print(f"\nTop 3 Long-lived Patterns (2+ years):")
+    print(long_lived_patterns[['code_hash', 'count', 'lifecycle_category', 'q50_lifespan', 'zero_lifespan_percentage']])
+
+# Show very long-lived patterns (over 6 years)
+very_long_lived_patterns = contracts_by_code_hash_df[
+    contracts_by_code_hash_df['lifecycle_category'].isin(['07 - 6 to 7 Years', '08 - 7 to 8 Years', '09 - Over 8 Years'])
+].nlargest(3, 'count')
+if len(very_long_lived_patterns) > 0:
+    print(f"\nTop 3 Very Long-lived Patterns (6+ years):")
+    print(very_long_lived_patterns[['code_hash', 'count', 'lifecycle_category', 'q50_lifespan', 'zero_lifespan_percentage']])
+
+# 4. State Dependency Risk Analysis
+print("\n=== 4. STATE DEPENDENCY RISK ANALYSIS ===")
+
+# Calculate risk metrics for top patterns
+top_patterns_risk = contracts_sorted_by_storage.head(20).copy()
+
+# Single pattern failure risk
+print("Critical Dependency Analysis:")
+print(f"• If top code pattern failed, {top_patterns_risk.iloc[0]['sum_total_storage_slots']:,} storage slots affected")
+print(f"• If top code pattern failed, {top_patterns_risk.iloc[0]['count']:,} contracts affected")
+
+# Cascading failure scenarios
+top_5_storage = top_patterns_risk.head(5)['sum_total_storage_slots'].sum()
+top_5_contracts = top_patterns_risk.head(5)['count'].sum()
+total_storage = contracts_by_code_hash_df['sum_total_storage_slots'].sum()
+
+print(f"• Top 5 patterns represent {top_5_storage/total_storage*100:.1f}% of state")
+print(f"• Top 5 patterns represent {top_5_contracts/total_contracts*100:.1f}% of contracts")
+
+# Network resilience metrics
+patterns_for_50pct_storage = len(contracts_sorted_by_storage[contracts_sorted_by_storage['cumulative_storage_pct'] <= 50])
+patterns_for_90pct_storage = len(contracts_sorted_by_storage[contracts_sorted_by_storage['cumulative_storage_pct'] <= 90])
+
+print(f"\nNetwork Resilience:")
+print(f"• {patterns_for_50pct_storage} code patterns control 50% of state")
+print(f"• {patterns_for_90pct_storage} code patterns control 90% of state")
+
+# Calculate Gini coefficient for code pattern concentration
+def gini_coefficient(x):
+    """Calculate Gini coefficient"""
+    sorted_x = np.sort(x)
+    n = len(x)
+    cumsum = np.cumsum(sorted_x)
+    return (2 * np.sum((np.arange(1, n+1) * sorted_x))) / (n * cumsum[-1]) - (n + 1) / n
+
+storage_gini = gini_coefficient(contracts_by_code_hash_df['sum_total_storage_slots'].values)
+contract_gini = gini_coefficient(contracts_by_code_hash_df['count'].values)
+
+print(f"\nConcentration Metrics (Gini Coefficients):")
+print(f"• Storage concentration: {storage_gini:.3f} (0=equal, 1=total concentration)")
+print(f"• Contract deployment concentration: {contract_gini:.3f}")
+
+# Summary risk assessment
+print(f"\n🎯 PROTOCOL RISK SUMMARY:")
+if storage_gini > 0.8:
+    print("• HIGH RISK: Storage extremely concentrated in few patterns")
+elif storage_gini > 0.6:
+    print("• MEDIUM RISK: Storage moderately concentrated")
+else:
+    print("• LOW RISK: Storage relatively distributed")
+
+if top_10_storage_pct > 70:
+    print("• CRITICAL: Top 10 patterns control majority of state")
+elif top_10_storage_pct > 50:
+    print("• HIGH RISK: Top 10 patterns control >50% of state")
+else:
+    print("• MANAGEABLE: State reasonably distributed across patterns")
+
+# %% Account Distribution by Lifespan Category
+print("\n=== Creating Account Distribution by Lifespan Category ===")
+
+def get_account_lifespan_distribution(account_type):
+    """Get account distribution by lifespan category using SQL queries"""
+    # Define yearly blocks and categorization logic
+    blocks_per_year = 2628700
+    
+    if account_type == "Contract":
+        table_name = "default.contracts"
+    elif account_type == "EOA":
+        table_name = "default.eoa"
+    elif account_type == "ERC20":
+        table_name = "default.erc20_contracts"
+    elif account_type == "ERC721":
+        table_name = "default.erc721_contracts"
+    else:
+        raise ValueError(f"Unknown account type: {account_type}")
+    
+    query = f"""
+    SELECT
+        CASE
+            WHEN lifespan = 0 THEN '00 - Zero Lifespan'
+            WHEN lifespan <= {blocks_per_year} THEN '01 - Up to 1 Year'
+            WHEN lifespan <= {2 * blocks_per_year} THEN '02 - 1 to 2 Years'
+            WHEN lifespan <= {3 * blocks_per_year} THEN '03 - 2 to 3 Years'
+            WHEN lifespan <= {4 * blocks_per_year} THEN '04 - 3 to 4 Years'
+            WHEN lifespan <= {5 * blocks_per_year} THEN '05 - 4 to 5 Years'
+            WHEN lifespan <= {6 * blocks_per_year} THEN '06 - 5 to 6 Years'
+            WHEN lifespan <= {7 * blocks_per_year} THEN '07 - 6 to 7 Years'
+            WHEN lifespan <= {8 * blocks_per_year} THEN '08 - 7 to 8 Years'
+            ELSE '09 - Over 8 Years'
+        END as lifecycle_category,
+        COUNT(*) as count
+    FROM {table_name}
+    GROUP BY lifecycle_category
+    ORDER BY lifecycle_category
+    """
+    
+    result_df = run_query(query)
+    result_df['account_type'] = account_type
+    return result_df
+
+def plot_single_account_lifespan_distribution(account_type):
+    """Plot account distribution by lifespan category for a single account type"""
+    print(f"Processing {account_type}...")
+    
+    try:
+        account_data = get_account_lifespan_distribution(account_type)
+    except Exception as e:
+        print(f"Error processing {account_type}: {e}")
+        return
+    
+    if len(account_data) == 0:
+        print(f"No data available for {account_type}")
+        return
+    
+    # Sort by category for consistent ordering
+    account_data = account_data.sort_values('lifecycle_category')
+    
+    # Create the plot
+    fig, ax = plt.subplots(figsize=(12, 8))
+    
+    colors = plt.cm.Set3(range(10))  # Use colormap for consistent colors across categories
+    
+    # Create horizontal bar chart
+    bars = ax.barh(range(len(account_data)), account_data['count'], 
+                  color=[colors[j % len(colors)] for j in range(len(account_data))])
+    
+    # Set labels
+    ax.set_yticks(range(len(account_data)))
+    ax.set_yticklabels([cat.split(' - ')[1] for cat in account_data['lifecycle_category']], 
+                      fontsize=10)
+    ax.set_xlabel('Number of Accounts', fontsize=12)
+    
+    # Add total count in title
+    total_accounts = account_data['count'].sum()
+    ax.set_title(f'{account_type} Distribution by Lifespan (Total: {total_accounts:,})', 
+                fontsize=14, fontweight='bold')
+    
+    # Add value labels on bars
+    max_width = max(account_data['count'])
+    for bar in bars:
+        width = bar.get_width()
+        # For very large bars, put label inside; for smaller bars, outside
+        if width > max_width * 0.6:  # Large bars - label inside
+            label_x = width * 0.98
+            ha = 'right'
+        else:  # Small bars - label outside
+            label_x = width + max_width * 0.01
+            ha = 'left'
+        
+        ax.text(label_x, bar.get_y() + bar.get_height()/2.,
+               f'{int(width):,}', ha=ha, va='center', fontsize=9, 
+               color='black', fontweight='bold')
+    
+    # Adjust x-axis limits to ensure all labels fit
+    ax.set_xlim(0, max_width * 1.15)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    # Print summary for this account type
+    zero_lifespan = account_data[account_data['lifecycle_category'] == '00 - Zero Lifespan']['count'].sum()
+    old_accounts = account_data[account_data['lifecycle_category'].str.startswith(('07', '08', '09'))]['count'].sum()
+    
+    print(f"\n{account_type} Summary:")
+    print(f"  Total accounts: {total_accounts:,}")
+    print(f"  Zero lifespan: {zero_lifespan:,} ({zero_lifespan/total_accounts*100:.1f}%)")
+    print(f"  6+ years old: {old_accounts:,} ({old_accounts/total_accounts*100:.1f}%)")
+
+def plot_account_lifespan_distribution():
+    """Plot account distribution by lifespan category for different account types"""
+    print("Creating separate plots for each account type...")
+    
+    account_types = ["Contract", "EOA", "ERC20", "ERC721"]
+    
+    for account_type in account_types:
+        plot_single_account_lifespan_distribution(account_type)
+
+# Execute the analysis
+plot_account_lifespan_distribution()
+
+# %% Create Deep State Analysis Visualizations
+print("\n=== Creating Deep State Analysis Charts ===")
+
+def plot_contract_distribution():
+    """Plot contract distribution: Template vs Unique"""
+    fig, ax = plt.subplots(figsize=(10, 8))
+    
+    pattern_pie_data = pattern_analysis['contract_percentage']
+    pattern_counts = pattern_analysis['count']
+    colors = ['#ff9999', '#66b3ff']
+    
+    # Create custom labels with both percentage and count
+    def autopct_func(pct):
+        # Find the corresponding count for this percentage
+        for i, percentage in enumerate(pattern_pie_data.values):
+            if abs(pct - percentage) < 0.1:  # Match with small tolerance
+                count = pattern_counts.iloc[i]
+                return f'{pct:.1f}%\n({count:,})'
+        return f'{pct:.1f}%'
+    
+    ax.pie(pattern_pie_data.values, labels=pattern_pie_data.index, 
+           autopct=autopct_func, colors=colors, startangle=90)
+    ax.set_title('Contract Distribution: Template vs Unique', fontsize=14, fontweight='bold')
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_storage_by_pattern_type():
+    """Plot storage usage by pattern type"""
+    fig, ax = plt.subplots(figsize=(10, 8))
+    
+    storage_by_type = pattern_analysis['sum_total_storage_slots']
+    bars = ax.bar(storage_by_type.index, storage_by_type.values, 
+                  color=['#ff9999', '#66b3ff'])
+    ax.set_title('Storage Slot Count by Pattern Type', fontsize=14, fontweight='bold')
+    ax.set_ylabel('Total Storage Slots')
+    ax.set_xlabel('Pattern Type')
+    
+    # Add value labels on bars
+    for bar in bars:
+        height = bar.get_height()
+        ax.text(bar.get_x() + bar.get_width()/2., height + height*0.01,
+                f'{int(height):,}', ha='center', va='bottom', fontweight='bold')
+    
+    plt.tight_layout()
+    plt.show()
+
+# Execute visualizations
+plot_contract_distribution()
+plot_storage_by_pattern_type()
+
+#%% TODO: Analyze contracts by deployer
 
 # %% ###### 2. CONTRACT SIZE ANALYSIS ######
 print("\n" + "="*50)

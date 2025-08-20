@@ -31,7 +31,7 @@ For **every** analysis task, ALWAYS structure your response in these explicit â€
 - Describe computation plan: state size over time, contract access heatmaps, Gini coefficients of access skew.
 
 **Execution & Calculation**
-- Include ClickHouse SQL with `FINAL` and use **distributed tables** (e.g., `default.contract_code`, not `contract_code_local`).
+- Include ClickHouse SQL with `FINAL` and use **distributed tables** (e.g., `default.contract_code`, not `contract_code_local`). This only applies to tables with ReplicatedReplacingMergeTree. ReplicatedMergeTree should not use FINAl.
 - Show intermediate tables, calculations (e.g., `access_count`, `unique_slot_count`, state age buckets).
 - Visualize with Jupyter if needed (matplotlib, seaborn, plotly).
 
