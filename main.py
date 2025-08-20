@@ -19,7 +19,7 @@ DB_URL = f"clickhouse+http://{USERNAME}:{PASSWORD}@{URL}/default?protocol={PROTO
 ENGINE = create_engine(DB_URL)
 
 # Analysis configuration
-FORCE_RECREATE = True  # Set to True to force recreation even if tables exist with data
+FORCE_RECREATE = False  # Set to True to force recreation even if tables exist with data
 CURRENT_MAX_BLOCK = 22431083  # Current max block for calculations 
 
 # %% IMPORTS
@@ -35,6 +35,12 @@ DROP_QUERIES = {
     'contracts_grouped': "DROP TABLE IF EXISTS default.contracts_grouped on cluster '{cluster}' SYNC;",
     'contracts_local': "DROP TABLE IF EXISTS default.contracts_local on cluster '{cluster}' SYNC;",
     'contracts': "DROP TABLE IF EXISTS default.contracts on cluster '{cluster}' SYNC;",
+    'contracts_by_code_hash_local': "DROP TABLE IF EXISTS default.contracts_by_code_hash_local on cluster '{cluster}' SYNC;",
+    'contracts_by_code_hash': "DROP TABLE IF EXISTS default.contracts_by_code_hash on cluster '{cluster}' SYNC;",
+    'contracts_by_deployer_local': "DROP TABLE IF EXISTS default.contracts_by_deployer_local on cluster '{cluster}' SYNC;",
+    'contracts_by_deployer': "DROP TABLE IF EXISTS default.contracts_by_deployer on cluster '{cluster}' SYNC;",
+    'contracts_by_factory_local': "DROP TABLE IF EXISTS default.contracts_by_factory_local on cluster '{cluster}' SYNC;",
+    'contracts_by_factory': "DROP TABLE IF EXISTS default.contracts_by_factory on cluster '{cluster}' SYNC;",
     'eoa_local': "DROP TABLE IF EXISTS default.eoa_local on cluster '{cluster}' SYNC;",
     'eoa': "DROP TABLE IF EXISTS default.eoa on cluster '{cluster}' SYNC;",
     'erc20_local': "DROP TABLE IF EXISTS default.erc20_contracts_local on cluster '{cluster}' SYNC;",
@@ -91,6 +97,9 @@ ENGINE = Distributed('{cluster}', default, contracts_grouped_local, cityHash64(a
 CREATE TABLE default.contracts_local on cluster '{cluster}' (
     address String,
     n_code_bytes UInt32,
+    code_hash String,
+    deployer String,
+    factory String,
     last_access_block UInt64,
     first_access_block UInt64,
     lifespan UInt64,
@@ -117,6 +126,96 @@ ORDER BY (address);
 CREATE TABLE default.contracts on cluster '{cluster}' AS default.contracts_local
 ENGINE = Distributed('{cluster}', default, contracts_local, cityHash64(address));
 """,
+    'contracts_by_code_hash_local': """
+CREATE TABLE default.contracts_by_code_hash_local on cluster '{cluster}' (
+    code_hash String,
+    count UInt64,
+    sum_total_storage_slots UInt64,
+    min_lifespan UInt64,
+    max_lifespan UInt64,
+    avg_lifespan UInt64,
+    q25_lifespan UInt64,
+    q50_lifespan UInt64,
+    q75_lifespan UInt64,
+    q90_lifespan UInt64,
+    q95_lifespan UInt64,
+    zero_lifespan_count UInt64,
+    zero_lifespan_percentage Float64,
+    non_zero_lifespan_count UInt64,
+    non_zero_lifespan_percentage Float64,
+    zero_lifespan_slots UInt64,
+    zero_lifespan_slots_percentage Float64,
+    non_zero_lifespan_slots UInt64,
+    non_zero_lifespan_slots_percentage Float64
+) ENGINE = ReplicatedMergeTree(
+    '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
+    '{replica}'
+) ORDER BY (code_hash);
+""",
+    'contracts_by_code_hash': """
+CREATE TABLE default.contracts_by_code_hash on cluster '{cluster}' AS default.contracts_by_code_hash_local
+ENGINE = Distributed('{cluster}', default, contracts_by_code_hash_local, cityHash64(code_hash));
+    """,
+    'contracts_by_deployer_local': """
+CREATE TABLE default.contracts_by_deployer_local on cluster '{cluster}' (
+    deployer String,
+    count UInt64,
+    sum_total_storage_slots UInt64,
+    min_lifespan UInt64,
+    max_lifespan UInt64,
+    avg_lifespan UInt64,
+    q25_lifespan UInt64,
+    q50_lifespan UInt64,
+    q75_lifespan UInt64,
+    q90_lifespan UInt64,
+    q95_lifespan UInt64,
+    zero_lifespan_count UInt64,
+    zero_lifespan_percentage Float64,
+    non_zero_lifespan_count UInt64,
+    non_zero_lifespan_percentage Float64,
+    zero_lifespan_slots UInt64,
+    zero_lifespan_slots_percentage Float64,
+    non_zero_lifespan_slots UInt64,
+    non_zero_lifespan_slots_percentage Float64
+) ENGINE = ReplicatedMergeTree(
+    '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
+    '{replica}'
+) ORDER BY (deployer);
+    """,
+    'contracts_by_deployer': """
+CREATE TABLE default.contracts_by_deployer on cluster '{cluster}' AS default.contracts_by_deployer_local
+ENGINE = Distributed('{cluster}', default, contracts_by_deployer_local, cityHash64(deployer));
+    """,
+    'contracts_by_factory_local': """
+CREATE TABLE default.contracts_by_factory_local on cluster '{cluster}' (
+    factory String,
+    count UInt64,
+    sum_total_storage_slots UInt64,
+    min_lifespan UInt64,
+    max_lifespan UInt64,
+    avg_lifespan UInt64,
+    q25_lifespan UInt64,
+    q50_lifespan UInt64,
+    q75_lifespan UInt64,
+    q90_lifespan UInt64,
+    q95_lifespan UInt64,
+    zero_lifespan_count UInt64,
+    zero_lifespan_percentage Float64,
+    non_zero_lifespan_count UInt64,
+    non_zero_lifespan_percentage Float64,
+    zero_lifespan_slots UInt64,
+    zero_lifespan_slots_percentage Float64,
+    non_zero_lifespan_slots UInt64,
+    non_zero_lifespan_slots_percentage Float64
+) ENGINE = ReplicatedMergeTree(
+    '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
+    '{replica}'
+) ORDER BY (factory);
+    """,
+    'contracts_by_factory': """
+CREATE TABLE default.contracts_by_factory on cluster '{cluster}' AS default.contracts_by_factory_local
+ENGINE = Distributed('{cluster}', default, contracts_by_factory_local, cityHash64(factory));
+    """,
     'eoa_local': """
 CREATE TABLE default.eoa_local on cluster '{cluster}' (
     address String,
@@ -246,7 +345,10 @@ INSERT INTO default.contracts
 WITH contract_info AS (
     SELECT 
         DISTINCT contract_address as address,
-        min(n_code_bytes) as n_code_bytes
+        min(n_code_bytes) as n_code_bytes,
+        argMax(code_hash, block_number) as code_hash,
+        argMax(deployer, block_number) as deployer,
+        argMax(factory, block_number) as factory
     FROM default.canonical_execution_contracts FINAL
     GROUP BY contract_address
     HAVING n_code_bytes > 0
@@ -257,13 +359,19 @@ contracts_with_lifespan AS (
         al.lifespan,
         al.last_access_block,
         al.first_access_block,
-        ci.n_code_bytes
+        ci.n_code_bytes,
+        ci.code_hash,
+        ci.deployer,
+        ci.factory
     FROM default.accounts_lifespan_v2 as al
     GLOBAL INNER JOIN contract_info as ci ON al.address = ci.address
 )
 SELECT 
     cwfa.address,
     cwfa.n_code_bytes,
+    cwfa.code_hash,
+    cwfa.deployer,
+    cwfa.factory,
     cwfa.last_access_block,
     cwfa.first_access_block,
     cwfa.lifespan,
@@ -284,6 +392,81 @@ FROM contracts_with_lifespan as cwfa
 GLOBAL LEFT JOIN default.contracts_grouped as cg 
     ON cwfa.address = cg.address
 """,
+    'contracts_by_code_hash': """
+INSERT INTO default.contracts_by_code_hash
+SELECT
+    code_hash,
+    COUNT(*) as count,
+    SUM(total_storage_slots) as sum_total_storage_slots,
+    MIN(lifespan) as min_lifespan,
+    MAX(lifespan) as max_lifespan,
+    AVG(lifespan) as avg_lifespan,
+    quantile(0.25)(lifespan) as q25_lifespan,
+    quantile(0.5)(lifespan) as q50_lifespan,
+    quantile(0.75)(lifespan) as q75_lifespan,
+    quantile(0.90)(lifespan) as q90_lifespan,
+    quantile(0.95)(lifespan) as q95_lifespan,
+    SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as zero_lifespan_count,
+    zero_lifespan_count * 100.0 / COUNT(*) as zero_lifespan_percentage,
+    COUNT(*) - zero_lifespan_count as non_zero_lifespan_count,
+    (COUNT(*) - zero_lifespan_count) * 100.0 / COUNT(*) as non_zero_lifespan_percentage,
+    SUM(zero_lifespan_slots) as zero_lifespan_slots,
+    zero_lifespan_slots * 100.0 / SUM(total_storage_slots) as zero_lifespan_slots_percentage,
+    SUM(non_zero_lifespan_slots) as non_zero_lifespan_slots,
+    non_zero_lifespan_slots * 100.0 / SUM(total_storage_slots) as non_zero_lifespan_slots_percentage
+FROM default.contracts
+GROUP BY code_hash
+""",
+    'contracts_by_deployer': """
+INSERT INTO default.contracts_by_deployer
+SELECT
+    deployer,
+    COUNT(*) as count,
+    SUM(total_storage_slots) as sum_total_storage_slots,
+    MIN(lifespan) as min_lifespan,
+    MAX(lifespan) as max_lifespan,
+    AVG(lifespan) as avg_lifespan,
+    quantile(0.25)(lifespan) as q25_lifespan,
+    quantile(0.5)(lifespan) as q50_lifespan,
+    quantile(0.75)(lifespan) as q75_lifespan,
+    quantile(0.90)(lifespan) as q90_lifespan,
+    quantile(0.95)(lifespan) as q95_lifespan,
+    SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as zero_lifespan_count,
+    zero_lifespan_count * 100.0 / COUNT(*) as zero_lifespan_percentage,
+    COUNT(*) - zero_lifespan_count as non_zero_lifespan_count,
+    (COUNT(*) - zero_lifespan_count) * 100.0 / COUNT(*) as non_zero_lifespan_percentage,
+    SUM(zero_lifespan_slots) as zero_lifespan_slots,
+    zero_lifespan_slots * 100.0 / SUM(total_storage_slots) as zero_lifespan_slots_percentage,
+    SUM(non_zero_lifespan_slots) as non_zero_lifespan_slots,
+    non_zero_lifespan_slots * 100.0 / SUM(total_storage_slots) as non_zero_lifespan_slots_percentage
+FROM default.contracts
+GROUP BY deployer
+""",
+    'contracts_by_factory': """
+    INSERT INTO default.contracts_by_factory
+    SELECT
+        factory,
+        COUNT(*) as count,
+        SUM(total_storage_slots) as sum_total_storage_slots,
+        MIN(lifespan) as min_lifespan,
+        MAX(lifespan) as max_lifespan,
+        AVG(lifespan) as avg_lifespan,
+        quantile(0.25)(lifespan) as q25_lifespan,
+        quantile(0.5)(lifespan) as q50_lifespan,
+        quantile(0.75)(lifespan) as q75_lifespan,
+        quantile(0.90)(lifespan) as q90_lifespan,
+        quantile(0.95)(lifespan) as q95_lifespan,
+        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as zero_lifespan_count,
+        zero_lifespan_count * 100.0 / COUNT(*) as zero_lifespan_percentage,
+        COUNT(*) - zero_lifespan_count as non_zero_lifespan_count,
+        (COUNT(*) - zero_lifespan_count) * 100.0 / COUNT(*) as non_zero_lifespan_percentage,
+        SUM(zero_lifespan_slots) as zero_lifespan_slots,
+        zero_lifespan_slots * 100.0 / SUM(total_storage_slots) as zero_lifespan_slots_percentage,
+        SUM(non_zero_lifespan_slots) as non_zero_lifespan_slots,
+        non_zero_lifespan_slots * 100.0 / SUM(total_storage_slots) as non_zero_lifespan_slots_percentage
+    FROM default.contracts
+    GROUP BY factory
+    """,
     'eoa': """
 INSERT INTO default.eoa
 SELECT 
@@ -416,6 +599,7 @@ def setup_all_tables():
     accounts_lifespan_v2_needs_processing = should_process_table("accounts_lifespan_v2", FORCE_RECREATE)
     contracts_grouped_needs_processing = should_process_table("contracts_grouped", FORCE_RECREATE)
     contracts_needs_processing = should_process_table("contracts", FORCE_RECREATE)
+    contracts_by_code_hash_needs_processing = should_process_table("contracts_by_code_hash", FORCE_RECREATE)
     eoa_needs_processing = should_process_table("eoa", FORCE_RECREATE)
     erc20_needs_processing = should_process_table("erc20_contracts", FORCE_RECREATE)
     erc721_needs_processing = should_process_table("erc721_contracts", FORCE_RECREATE)
@@ -432,6 +616,10 @@ def setup_all_tables():
     if contracts_needs_processing:
         process_table("contracts", "contracts_local", "contracts", 
                      INSERT_QUERIES["contracts"])
+        
+    if contracts_by_code_hash_needs_processing:
+        process_table("contracts_by_code_hash", "contracts_by_code_hash_local", "contracts_by_code_hash", 
+                     INSERT_QUERIES["contracts_by_code_hash"])
     
     if eoa_needs_processing:
         process_table("eoa", "eoa_local", "eoa", 
@@ -588,8 +776,8 @@ def get_distribution_data(table_name, bin_size=1000):
     """
     return run_query(query)
 
-def get_temporal_analysis(table_name, account_type):
-    """Get temporal analysis by era for any account type"""
+def get_comprehensive_temporal_analysis(table_name, account_type):
+    """Get comprehensive temporal analysis by era for any account type - includes both basic stats and zero lifespan breakdown"""
     query = f"""
     WITH era_definitions AS (
         SELECT 
@@ -661,14 +849,26 @@ def get_temporal_analysis(table_name, account_type):
         block_start,
         block_end,
         (block_end - block_start + 1) as block_range,
+        -- Basic account metrics
         COUNT(*) as account_count,
+        COUNT(*) as total_{account_type},  -- Alias for backward compatibility
         COUNT(*) / (block_end - block_start + 1) as accounts_per_block,
+        -- Lifespan distribution metrics (all accounts)
         MIN(lifespan) as min_lifespan,
         MAX(lifespan) as max_lifespan,
         quantile(0.25)(lifespan) as p25_lifespan,
         quantile(0.5)(lifespan) as p50_lifespan,
         quantile(0.75)(lifespan) as p75_lifespan,
-        quantile(0.90)(lifespan) as p90_lifespan
+        quantile(0.90)(lifespan) as p90_lifespan,
+        -- Zero vs non-zero lifespan breakdown
+        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as zero_lifespan_{account_type},
+        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) * 100.0 / COUNT(*) as zero_lifespan_percentage,
+        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) / (block_end - block_start + 1) as zero_lifespan_accounts_per_block,
+        COUNT(*) - SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as non_zero_lifespan_{account_type},
+        (COUNT(*) - SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END)) / (block_end - block_start + 1) as non_zero_lifespan_accounts_per_block,
+        -- Non-zero lifespan specific metrics
+        AVG(CASE WHEN lifespan > 0 THEN lifespan ELSE NULL END) as avg_non_zero_lifespan,
+        quantile(0.5)(CASE WHEN lifespan > 0 THEN lifespan ELSE NULL END) as median_non_zero_lifespan
     FROM era_definitions
     GROUP BY creation_era, block_start, block_end
     ORDER BY 
@@ -695,113 +895,14 @@ def get_temporal_analysis(table_name, account_type):
     """
     return run_query(query)
 
+# Backward compatibility functions
+def get_temporal_analysis(table_name, account_type):
+    """Get temporal analysis by era for any account type (backward compatibility wrapper)"""
+    return get_comprehensive_temporal_analysis(table_name, account_type)
+
 def get_zero_lifespan_timeline_analysis(table_name, account_type):
-    """Get zero lifespan analysis by timeline for any account type"""
-    query = f"""
-    WITH era_definitions AS (
-        SELECT 
-            *,
-            CASE 
-                WHEN first_access_block < 200000 THEN 'Genesis (0-200k)'
-                WHEN first_access_block < 1150000 THEN 'Frontier Thawing (200k-1.15M)' 
-                WHEN first_access_block < 1920000 THEN 'Homestead (1.15M-1.92M)'
-                WHEN first_access_block < 2463000 THEN 'DAO Fork (1.92M-2.463M)'
-                WHEN first_access_block < 2675000 THEN 'Tangerine Whistle (2.463M-2.675M)'
-                WHEN first_access_block < 4370000 THEN 'Spurious Dragon (2.675M-4.37M)'
-                WHEN first_access_block < 7280000 THEN 'Byzantine (4.37M-7.28M)'
-                WHEN first_access_block < 9069000 THEN 'Constantinople (7.28M-9.069M)'
-                WHEN first_access_block < 9200000 THEN 'Istanbul (9.069M-9.2M)'
-                WHEN first_access_block < 11052284 THEN 'Muir Glacier (9.2M-11.05M)'
-                WHEN first_access_block < 12965000 THEN 'Berlin (11.05M-12.96M)'
-                WHEN first_access_block < 13773000 THEN 'London (12.96M-13.77M)'
-                WHEN first_access_block < 15050000 THEN 'Arrow Glacier (13.77M-15.05M)'
-                WHEN first_access_block < 15537394 THEN 'Gray Glacier (15.05M-15.53M)'
-                WHEN first_access_block < 17034870 THEN 'Paris (The Merge) (15.53M-17.03M)'
-                WHEN first_access_block < 19426587 THEN 'Shapella (17.03M-19.42M)'
-                WHEN first_access_block < 22431084 THEN 'Dencun (19.42M-22.43M)'
-                ELSE 'Invalid'
-            END as creation_era,
-            CASE 
-                WHEN first_access_block < 200000 THEN 0
-                WHEN first_access_block < 1150000 THEN 200000
-                WHEN first_access_block < 1920000 THEN 1150000
-                WHEN first_access_block < 2463000 THEN 1920000
-                WHEN first_access_block < 2675000 THEN 2463000
-                WHEN first_access_block < 4370000 THEN 2675000
-                WHEN first_access_block < 7280000 THEN 4370000
-                WHEN first_access_block < 9069000 THEN 7280000
-                WHEN first_access_block < 9200000 THEN 9069000
-                WHEN first_access_block < 11052284 THEN 9200000
-                WHEN first_access_block < 12965000 THEN 11052284
-                WHEN first_access_block < 13773000 THEN 12965000
-                WHEN first_access_block < 15050000 THEN 13773000
-                WHEN first_access_block < 15537394 THEN 15050000
-                WHEN first_access_block < 17034870 THEN 15537394
-                WHEN first_access_block < 19426587 THEN 17034870
-                WHEN first_access_block < 22431084 THEN 19426587
-                ELSE -1
-            END as block_start,
-            CASE 
-                WHEN first_access_block < 200000 THEN 199999
-                WHEN first_access_block < 1150000 THEN 1149999
-                WHEN first_access_block < 1920000 THEN 1919999
-                WHEN first_access_block < 2463000 THEN 2462999
-                WHEN first_access_block < 2675000 THEN 2674999
-                WHEN first_access_block < 4370000 THEN 4369999
-                WHEN first_access_block < 7280000 THEN 7279999
-                WHEN first_access_block < 9069000 THEN 9068999
-                WHEN first_access_block < 9200000 THEN 9199999
-                WHEN first_access_block < 11052284 THEN 11052283
-                WHEN first_access_block < 12965000 THEN 12964999
-                WHEN first_access_block < 13773000 THEN 13772999
-                WHEN first_access_block < 15050000 THEN 15049999
-                WHEN first_access_block < 15537394 THEN 15537393
-                WHEN first_access_block < 17034870 THEN 17034869
-                WHEN first_access_block < 19426587 THEN 19426586
-                WHEN first_access_block < 22431084 THEN 22431083
-                ELSE -1
-            END as block_end
-        FROM default.{table_name}
-    )
-    SELECT 
-        creation_era,
-        block_start,
-        block_end,
-        (block_end - block_start + 1) as block_range,
-        COUNT(*) as total_{account_type},
-        COUNT(*) / (block_end - block_start + 1) as accounts_per_block,
-        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as zero_lifespan_{account_type},
-        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) * 100.0 / COUNT(*) as zero_lifespan_percentage,
-        SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) / (block_end - block_start + 1) as zero_lifespan_accounts_per_block,
-        COUNT(*) - SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END) as non_zero_lifespan_{account_type},
-        (COUNT(*) - SUM(CASE WHEN lifespan = 0 THEN 1 ELSE 0 END)) / (block_end - block_start + 1) as non_zero_lifespan_accounts_per_block,
-        AVG(CASE WHEN lifespan > 0 THEN lifespan ELSE NULL END) as avg_non_zero_lifespan,
-        quantile(0.5)(CASE WHEN lifespan > 0 THEN lifespan ELSE NULL END) as median_non_zero_lifespan
-    FROM era_definitions
-    GROUP BY creation_era, block_start, block_end
-    ORDER BY 
-        CASE 
-            WHEN creation_era = 'Genesis (0-200k)' THEN 1
-            WHEN creation_era = 'Frontier Thawing (200k-1.15M)' THEN 2
-            WHEN creation_era = 'Homestead (1.15M-1.92M)' THEN 3
-            WHEN creation_era = 'DAO Fork (1.92M-2.463M)' THEN 4
-            WHEN creation_era = 'Tangerine Whistle (2.463M-2.675M)' THEN 5
-            WHEN creation_era = 'Spurious Dragon (2.675M-4.37M)' THEN 6
-            WHEN creation_era = 'Byzantine (4.37M-7.28M)' THEN 7
-            WHEN creation_era = 'Constantinople (7.28M-9.069M)' THEN 8
-            WHEN creation_era = 'Istanbul (9.069M-9.2M)' THEN 9
-            WHEN creation_era = 'Muir Glacier (9.2M-11.05M)' THEN 10
-            WHEN creation_era = 'Berlin (11.05M-12.96M)' THEN 11
-            WHEN creation_era = 'London (12.96M-13.77M)' THEN 12
-            WHEN creation_era = 'Arrow Glacier (13.77M-15.05M)' THEN 13
-            WHEN creation_era = 'Gray Glacier (15.05M-15.53M)' THEN 14
-            WHEN creation_era = 'Paris (The Merge) (15.53M-17.03M)' THEN 15
-            WHEN creation_era = 'Shapella (17.03M-19.42M)' THEN 16
-            WHEN creation_era = 'Dencun (19.42M-22.43M)' THEN 17
-            ELSE 18
-        END
-    """
-    return run_query(query)
+    """Get zero lifespan analysis by timeline for any account type (backward compatibility wrapper)"""
+    return get_comprehensive_temporal_analysis(table_name, account_type)
 
 def get_contract_size_analysis():
     """Get contract lifespan analysis by size category"""
@@ -1327,8 +1428,7 @@ def print_storage_usage_summary(storage_usage_df):
 # ----------------------------------------------
 # ----------------MAIN EXECUTION----------------
 # ----------------------------------------------
-# %%
-# Test database connection
+# %% Test database connection
 print("\n=== Testing Database Connection ===")
 try:
     test_result = test_connection()
@@ -1337,12 +1437,11 @@ except Exception as e:
     print(f"✗ Database connection failed: {e}")
     exit(1)
 
-# %%
-# Setup all required tables
+# %% ###### START: SETUP ALL REQUIRED TABLES ######
 print("\n=== Setting Up Tables ===")
 setup_all_tables() # TODO: When recreating all the tables, because of replicas, we have to find a way to make sure the background insertions are done before proceeding with the next table
 
-# %%
+# %% ###### 1. ACCOUNT LIFESPANS ANALYSIS ######
 print("\n" + "="*50)
 print("1. ACCOUNT LIFESPANS ANALYSIS")
 print("="*50)
@@ -1365,8 +1464,7 @@ erc721_stats_df = get_erc721_stats()
 print("\nERC721 Account Lifespan Statistics:")
 print(erc721_stats_df)
 
-# %%
-# Analyze zero lifespan accounts
+# %% Analyze zero lifespan accounts
 print("\n=== Zero Lifespan Analysis ===")
 
 # Contracts
@@ -1381,8 +1479,7 @@ total_eoa = eoa_stats_df['total_accounts'].values[0]
 zero_eoa = eoa_zero_df['count'].values[0]
 print(f"EOAs with lifespan == 0: {zero_eoa:,} ({zero_eoa/total_eoa*100:.2f}%)")
 
-# %%
-# Get and plot distribution data
+# %% Get and plot distribution data
 print("\n=== Creating Distribution Plots ===")
 
 # EOA Distribution
@@ -1393,8 +1490,7 @@ plot_distribution_histogram(eoa_dist_df, "EOA Account Lifespan Distribution", "E
 contract_dist_df = get_distribution_data("contracts")
 plot_distribution_histogram(contract_dist_df, "Contract Account Lifespan Distribution", "Contract Accounts", '#ff6b35')
 
-# %%
-# Temporal analysis by era
+# %% Temporal analysis by era
 print("\n=== Temporal Analysis by Network Upgrade Eras ===")
 
 temporal_contracts_df = get_temporal_analysis("contracts", "contracts")
@@ -1413,8 +1509,7 @@ temporal_erc721_df = get_temporal_analysis("erc721_contracts", "erc721")
 print("\nERC721 Lifespan Evolution by Era:")
 print(temporal_erc721_df.head(20))
 
-# %%
-# Create temporal boxplots
+# %% Create temporal boxplots
 print("\n=== Creating Temporal Boxplots ===")
 
 create_boxplot_from_quantiles(temporal_contracts_df, "Contract Lifespan by Ethereum Network Upgrades")
@@ -1422,33 +1517,26 @@ create_boxplot_from_quantiles(temporal_eoa_df, "EOA Lifespan by Ethereum Network
 create_boxplot_from_quantiles(temporal_erc20_df, "ERC20 Lifespan by Ethereum Network Upgrades")
 create_boxplot_from_quantiles(temporal_erc721_df, "ERC721 Lifespan by Ethereum Network Upgrades")
 
-# %%
-# Accounts per block comparison
+# %% Accounts per block comparison
 print("\n=== Creating Accounts per Block Comparison ===")
 
 plot_accounts_per_block_comparison(temporal_contracts_df, temporal_eoa_df)
 print_summary_statistics(temporal_contracts_df, temporal_eoa_df)
 
-# %%
-# Zero lifespan timeline analysis
-print("\n=== Zero Lifespan Timeline Analysis ===")
-
-zero_contracts_timeline_df = get_zero_lifespan_timeline_analysis("contracts", "contracts")
-print("Contracts Zero Lifespan Analysis by Era:")
-print(zero_contracts_timeline_df)
-
-zero_eoa_timeline_df = get_zero_lifespan_timeline_analysis("eoa", "eoas")
-print("\nEOAs Zero Lifespan Analysis by Era:")
-print(zero_eoa_timeline_df)
-
-# %%
-# Plot zero lifespan timelines
+# %% Plot zero lifespan timelines
 print("\n=== Creating Zero Lifespan Timeline Plots ===")
 
-plot_zero_lifespan_timeline(zero_contracts_timeline_df, "Contracts")
-plot_zero_lifespan_timeline(zero_eoa_timeline_df, "EOAs")
+plot_zero_lifespan_timeline(temporal_contracts_df, "Contracts")
+plot_zero_lifespan_timeline(temporal_eoa_df, "EOAs")
 
-# %%
+# %% Code Hash Analysis
+# Load contracts by code hash into a dataframe
+# TODO: How many unique code hashes are there?
+# TODO: Gather top 5 code hashes by count, by q50_lifespan, by total_storage_slots
+# TODO: Analyze the lifespan for these code hashes
+# TODO: Analyze the storage slots for these code hashes
+
+# %% ###### 2. CONTRACT SIZE ANALYSIS ######
 print("\n" + "="*50)
 print("2. CONTRACT SIZE ANALYSIS")
 print("="*50)
@@ -1459,12 +1547,11 @@ contract_size_df = get_contract_size_analysis()
 print("Contract Size Category Analysis Results:")
 print(contract_size_df)
 
-# %%
-# Plot contract size analysis
+# %% Plot contract size analysis
 print("\n=== Creating Contract Size Analysis Plot ===")
 plot_contract_size_stacked_bar(contract_size_df)
 
-# %%
+# %% ###### 3. STORAGE SLOT LIFESPAN ANALYSIS ######
 print("\n" + "="*50)
 print("3. STORAGE SLOT LIFESPAN ANALYSIS")
 print("="*50)
@@ -1481,8 +1568,7 @@ zero_storage_slots = storage_zero_df['count'].values[0]
 print(f"\nStorage slots with lifespan == 0: {zero_storage_slots:,}")
 print(f"Percentage of storage slots with lifespan == 0: {zero_storage_slots/total_storage_slots*100:.2f}%")
 
-# %%
-# Contract storage usage analysis
+# %% Contract storage usage analysis
 print("\n=== Contract Storage Usage Analysis ===")
 storage_usage_df = get_contracts_storage_usage()
 print(f"Contracts with storage slots: {storage_usage_df['contracts_with_storage_slots'].values[0]:,}")
@@ -1495,13 +1581,12 @@ without_storage = storage_usage_df['contracts_without_storage_slots'].values[0]
 print(f"Percentage with storage: {with_storage/total_contracts_storage*100:.2f}%")
 print(f"Percentage without storage: {without_storage/total_contracts_storage*100:.2f}%")
 
-# %%
-# Plot storage usage pie chart
+# %% Plot storage usage pie chart
 print("\n=== Creating Storage Usage Pie Chart ===")
 plot_storage_usage_pie_chart(storage_usage_df)
 print_storage_usage_summary(storage_usage_df)
 
-# %%
+# %% ###### 4. TOKEN CONTRACT COMPARISON ######
 print("\n" + "="*50)
 print("4. TOKEN CONTRACT COMPARISON")
 print("="*50)
@@ -1515,20 +1600,17 @@ print(f"ERC20 contracts: {len(combined_tokens_df[combined_tokens_df['token_type'
 print(f"ERC721 contracts: {len(combined_tokens_df[combined_tokens_df['token_type'] == 'ERC721']):,}")
 print(f"Total token contracts: {len(combined_tokens_df):,}")
 
-# %%
-# Filter and analyze storage data
+# %% Filter and analyze storage data
 combined_tokens_filtered = combined_tokens_df.dropna(subset=['total_storage_slots'])
 print(f"\nContracts with storage data: {len(combined_tokens_filtered):,}")
 print(f"Contracts without storage data: {len(combined_tokens_df) - len(combined_tokens_filtered):,}")
 
-# %%
-# Create token storage boxplots
+# %% Create token storage boxplots
 print("\n=== Creating Token Storage Boxplots ===")
 plot_token_storage_boxplot(combined_tokens_df)
 print_token_storage_statistics(combined_tokens_df)
 
-# %%
-# Create token slot lifespan boxplots
+# %% Create token slot lifespan boxplots
 print("\n=== Creating Token Slot Lifespan Boxplots ===")
 
 combined_tokens_q50_filtered = combined_tokens_df.dropna(subset=['q50_slot_lifespan'])
@@ -1537,7 +1619,7 @@ print(f"Contracts without q50_slot_lifespan data: {len(combined_tokens_df) - len
 
 plot_token_slot_lifespan_boxplot(combined_tokens_df)
 
-# %%
+# %% ###### END: ANALYSIS COMPLETE ######
 print("\n" + "="*50)
 print("ANALYSIS COMPLETE")
 print("="*50)
