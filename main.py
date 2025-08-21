@@ -1946,7 +1946,446 @@ def plot_storage_by_pattern_type():
 plot_contract_distribution()
 plot_storage_by_pattern_type()
 
-#%% TODO: Analyze contracts by deployer
+
+def plot_deployer_concentration(concentration_df):
+    """Plot deployer concentration analysis"""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 8))
+    
+    # Contract concentration
+    bars1 = ax1.bar(concentration_df.index, concentration_df['contract_percentage'], 
+                    color='#627EEA', alpha=0.8)
+    ax1.set_title('Contract Deployment Concentration', fontsize=14, fontweight='bold')
+    ax1.set_ylabel('% of Total Contracts', fontsize=12)
+    ax1.set_xlabel('Deployer Tier', fontsize=12)
+    
+    # Add value labels on bars
+    for i, (tier, row) in enumerate(concentration_df.iterrows()):
+        height = row['contract_percentage']
+        ax1.text(i, height + height*0.01, f'{height:.1f}%', 
+                ha='center', va='bottom', fontweight='bold')
+    
+    # Storage concentration  
+    bars2 = ax2.bar(concentration_df.index, concentration_df['storage_percentage'],
+                    color='#ff6b35', alpha=0.8)
+    ax2.set_title('Storage Concentration by Deployer Tier', fontsize=14, fontweight='bold')
+    ax2.set_ylabel('% of Total Storage', fontsize=12)
+    ax2.set_xlabel('Deployer Tier', fontsize=12)
+    
+    # Add value labels on bars
+    for i, (tier, row) in enumerate(concentration_df.iterrows()):
+        height = row['storage_percentage']
+        ax2.text(i, height + height*0.01, f'{height:.1f}%', 
+                ha='center', va='bottom', fontweight='bold')
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_deployer_behavior_distribution(behavior_df):
+    """Plot deployer behavior patterns"""
+    fig, ax = plt.subplots(figsize=(14, 10))
+    
+    # Create stacked bars showing deployer count vs total contracts
+    x_pos = range(len(behavior_df))
+    width = 0.35
+    
+    # Deployer counts
+    bars1 = ax.bar([x - width/2 for x in x_pos], behavior_df['deployer_count'], 
+                   width, label='Number of Deployers', color='#627EEA', alpha=0.8)
+    
+    # Contract counts (scaled to be visible)
+    max_deployer_count = behavior_df['deployer_count'].max()
+    max_contract_count = behavior_df['total_contracts'].max()
+    scale_factor = max_deployer_count / max_contract_count
+    
+    bars2 = ax.bar([x + width/2 for x in x_pos], 
+                   behavior_df['total_contracts'] * scale_factor, 
+                   width, label='Total Contracts (scaled)', color='#ff6b35', alpha=0.8)
+    
+    ax.set_xlabel('Deployer Scale', fontsize=12)
+    ax.set_ylabel('Count', fontsize=12)
+    ax.set_title('Deployer Distribution by Scale', fontsize=14, fontweight='bold')
+    ax.set_xticks(x_pos)
+    ax.set_xticklabels([scale.split('.')[1].strip() for scale in behavior_df.index], 
+                       rotation=45, ha='right')
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    
+    # Add value labels
+    for i, (scale, row) in enumerate(behavior_df.iterrows()):
+        # Deployer count
+        height1 = row['deployer_count']
+        ax.text(i - width/2, height1 + height1*0.01,
+                f'{int(height1):,}', ha='center', va='bottom', fontsize=9, fontweight='bold')
+        
+        # Contract count (actual values)
+        actual_contracts = row['total_contracts']
+        height2 = actual_contracts * scale_factor
+        ax.text(i + width/2, height2 + height2*0.01,
+                f'{actual_contracts:,}', ha='center', va='bottom', fontsize=9, fontweight='bold')
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_single_vs_multi_comparison(deployer_df):
+    """Plot single-contract vs multi-contract deployer comparison"""
+    fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(16, 12))
+    
+    # 1. Deployer counts
+    bars1 = ax1.bar(deployer_df.index, deployer_df['deployer_count'], 
+                    color=['#627EEA', '#ff6b35'], alpha=0.8)
+    ax1.set_title('Number of Deployers', fontweight='bold')
+    ax1.set_ylabel('Count')
+    for i, (dtype, row) in enumerate(deployer_df.iterrows()):
+        v = row['deployer_count']
+        ax1.text(i, v + v*0.01, f'{v:,}', ha='center', va='bottom', fontweight='bold')
+    
+    # 2. Total contracts
+    bars2 = ax2.bar(deployer_df.index, deployer_df['total_contracts'],
+                    color=['#627EEA', '#ff6b35'], alpha=0.8)
+    ax2.set_title('Total Contracts Deployed', fontweight='bold')
+    ax2.set_ylabel('Contracts')
+    for i, (dtype, row) in enumerate(deployer_df.iterrows()):
+        v = row['total_contracts']
+        ax2.text(i, v + v*0.01, f'{v:,}', ha='center', va='bottom', fontweight='bold')
+    
+    # 3. Average lifespan
+    bars3 = ax3.bar(deployer_df.index, deployer_df['avg_contract_lifespan'],
+                    color=['#627EEA', '#ff6b35'], alpha=0.8)
+    ax3.set_title('Average Contract Lifespan', fontweight='bold')
+    ax3.set_ylabel('Blocks')
+    for i, (dtype, row) in enumerate(deployer_df.iterrows()):
+        v = row['avg_contract_lifespan']
+        ax3.text(i, v + v*0.01, f'{v:,.0f}', ha='center', va='bottom', fontweight='bold')
+    
+    # 4. Success rate
+    bars4 = ax4.bar(deployer_df.index, deployer_df['overall_success_rate'],
+                    color=['#627EEA', '#ff6b35'], alpha=0.8)
+    ax4.set_title('Contract Success Rate (Non-Zero Lifespan)', fontweight='bold')
+    ax4.set_ylabel('Success Rate (%)')
+    for i, (dtype, row) in enumerate(deployer_df.iterrows()):
+        v = row['overall_success_rate']
+        ax4.text(i, v + v*0.01, f'{v:.1f}%', ha='center', va='bottom', fontweight='bold')
+    
+    plt.tight_layout()
+    plt.show()
+
+# %% Load deployer data
+print("\n" + "="*60)
+print("DEPLOYER ECOSYSTEM ANALYSIS")
+print("="*60)
+
+# Load contracts by deployer data
+print("\n=== Loading Deployer Data ===")
+contracts_by_deployer_df = run_query("SELECT * FROM default.contracts_by_deployer")
+print(f"Loaded {len(contracts_by_deployer_df):,} unique deployers")
+
+# %% Basic Deployer Statistics
+# Add calculated fields
+contracts_by_deployer_df['slots_per_contract'] = contracts_by_deployer_df['sum_total_storage_slots'] / contracts_by_deployer_df['count']
+
+print("\n=== Basic Deployer Statistics ===")
+total_deployers = len(contracts_by_deployer_df)
+total_contracts = contracts_by_deployer_df['count'].sum()
+avg_contracts_per_deployer = contracts_by_deployer_df['count'].mean()
+median_contracts_per_deployer = contracts_by_deployer_df['count'].median()
+max_contracts_by_single_deployer = contracts_by_deployer_df['count'].max()
+
+print(f"Total unique deployers: {total_deployers:,}")
+print(f"Total contracts deployed: {total_contracts:,}")
+print(f"Average contracts per deployer: {avg_contracts_per_deployer:.2f}")
+print(f"Median contracts per deployer: {median_contracts_per_deployer:.0f}")
+print(f"Max contracts by single deployer: {max_contracts_by_single_deployer:,}")
+
+# Print top 5 deployers by contract count
+top_5_deployers = contracts_by_deployer_df.nlargest(5, 'count')
+print(f"\n=== Top 5 Deployers by Contract Count ===")
+print(top_5_deployers)
+
+# %% Single vs Multiple Contract Deployer Analysis
+print("\n=== Single vs Multiple Contract Deployer Analysis ===")
+
+# Categorize deployers
+single_contract_deployers = contracts_by_deployer_df[contracts_by_deployer_df['count'] == 1]
+multiple_contract_deployers = contracts_by_deployer_df[contracts_by_deployer_df['count'] > 1]
+
+print(f"Single contract deployers: {len(single_contract_deployers):,} ({len(single_contract_deployers)/total_deployers*100:.1f}%)")
+print(f"Multiple contract deployers: {len(multiple_contract_deployers):,} ({len(multiple_contract_deployers)/total_deployers*100:.1f}%)")
+
+# Create summary dataframe
+deployer_comparison = pd.DataFrame({
+    'deployer_count': [len(single_contract_deployers), len(multiple_contract_deployers)],
+    'total_contracts': [single_contract_deployers['count'].sum(), multiple_contract_deployers['count'].sum()],
+    'total_storage_slots': [single_contract_deployers['sum_total_storage_slots'].sum(), 
+                           multiple_contract_deployers['sum_total_storage_slots'].sum()],
+    'avg_contract_lifespan': [single_contract_deployers['q50_lifespan'].mean(), 
+                             multiple_contract_deployers['q50_lifespan'].mean()],
+    'avg_storage_per_contract': [single_contract_deployers['slots_per_contract'].mean(),
+                               multiple_contract_deployers['slots_per_contract'].mean()],
+    'success_rate': [(single_contract_deployers['q50_lifespan'] > 0).mean() * 100,
+                    (multiple_contract_deployers['q50_lifespan'] > 0).mean() * 100]
+}, index=['Single Contract', 'Multiple Contracts'])
+
+print("\n=== Deployer Comparison Summary ===")
+print(deployer_comparison.round(2))
+
+# Calculate additional insights
+avg_contracts_multiple = multiple_contract_deployers['count'].mean()
+median_contracts_multiple = multiple_contract_deployers['count'].median()
+max_contracts_multiple = multiple_contract_deployers['count'].max()
+
+print(f"\n=== Multiple Contract Deployer Details ===")
+print(f"Average contracts per multiple-deployer: {avg_contracts_multiple:.2f}")
+print(f"Median contracts per multiple-deployer: {median_contracts_multiple:.0f}")
+print(f"Maximum contracts by single deployer: {max_contracts_multiple:,}")
+
+# Top deployers by contract count
+top_deployers = multiple_contract_deployers.nlargest(10, 'count')[['count', 'q50_lifespan', 'sum_total_storage_slots', 'slots_per_contract']]
+print(f"\n=== Top 10 Deployers by Contract Count ===")
+print(top_deployers)
+
+# Distribution analysis of multiple contract deployers
+print(f"\n=== Multiple Contract Deployer Distribution ===")
+contract_count_bins = [1, 2, 5, 10, 50, 100, float('inf')]
+contract_count_labels = ['2 contracts', '3-5 contracts', '6-10 contracts', 
+                        '11-50 contracts', '51-100 contracts', '100+ contracts']
+
+multiple_contract_deployers['contract_count_category'] = pd.cut(
+    multiple_contract_deployers['count'], 
+    bins=contract_count_bins, 
+    labels=contract_count_labels, 
+    right=True, 
+    include_lowest=False
+)
+
+distribution_summary = multiple_contract_deployers['contract_count_category'].value_counts().sort_index()
+print(distribution_summary)
+
+# %% Visualization Functions for Deployer Analysis
+def plot_deployer_count_comparison():
+    """Plot deployer count comparison"""
+    deployer_counts = [len(single_contract_deployers), len(multiple_contract_deployers)]
+    deployer_labels = ['Single Contract', 'Multiple Contracts']
+    colors = ['#627EEA', '#ff6b35']
+    
+    fig, ax = plt.subplots(figsize=(10, 8))
+    bars = ax.bar(deployer_labels, deployer_counts, color=colors, alpha=0.8)
+    ax.set_title('Deployer Count by Type', fontsize=14, fontweight='bold')
+    ax.set_ylabel('Number of Deployers')
+    
+    # Set y-axis limits to accommodate labels
+    max_value = max(deployer_counts)
+    ax.set_ylim(0, max_value * 1.15)
+    
+    for i, v in enumerate(deployer_counts):
+        percentage = v / sum(deployer_counts) * 100
+        ax.text(i, v + v*0.02, f'{v:,}\n({percentage:.1f}%)', 
+                ha='center', va='bottom', fontweight='bold')
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_contract_count_comparison():
+    """Plot total contracts by deployer type"""
+    contract_counts = [single_contract_deployers['count'].sum(), multiple_contract_deployers['count'].sum()]
+    deployer_labels = ['Single Contract', 'Multiple Contracts']
+    colors = ['#627EEA', '#ff6b35']
+    
+    fig, ax = plt.subplots(figsize=(10, 8))
+    bars = ax.bar(deployer_labels, contract_counts, color=colors, alpha=0.8)
+    ax.set_title('Total Contracts by Deployer Type', fontsize=14, fontweight='bold')
+    ax.set_ylabel('Number of Contracts')
+    
+    # Set y-axis limits to accommodate labels
+    max_value = max(contract_counts)
+    ax.set_ylim(0, max_value * 1.15)
+    
+    for i, v in enumerate(contract_counts):
+        percentage = v / sum(contract_counts) * 100
+        ax.text(i, v + v*0.02, f'{v:,}\n({percentage:.1f}%)', 
+                ha='center', va='bottom', fontweight='bold')
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_average_lifespan_comparison():
+    """Plot average median contract lifespan by deployer type"""
+    avg_lifespans = [single_contract_deployers['q50_lifespan'].mean(), 
+                    multiple_contract_deployers['q50_lifespan'].mean()]
+    deployer_labels = ['Single Contract', 'Multiple Contracts']
+    colors = ['#627EEA', '#ff6b35']
+    
+    fig, ax = plt.subplots(figsize=(10, 8))
+    bars = ax.bar(deployer_labels, avg_lifespans, color=colors, alpha=0.8)
+    ax.set_title('Average Contract Lifespan by Deployer Type', fontsize=14, fontweight='bold')
+    ax.set_ylabel('Average Lifespan (blocks)')
+    
+    for i, v in enumerate(avg_lifespans):
+        ax.text(i, v + v*0.01, f'{v:,.0f}', ha='center', va='bottom', fontweight='bold')
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_multiple_deployer_distribution():
+    """Plot distribution of multiple contract deployers by contract count"""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 8))
+    
+    # 1. Bar chart of distribution
+    distribution_counts = distribution_summary.values
+    distribution_labels = distribution_summary.index
+    
+    bars1 = ax1.bar(range(len(distribution_labels)), distribution_counts, 
+                   color='#ff6b35', alpha=0.8)
+    ax1.set_title('Distribution of Multiple Contract Deployers', fontsize=14, fontweight='bold')
+    ax1.set_ylabel('Number of Deployers')
+    ax1.set_xlabel('Contract Count Category')
+    ax1.set_xticks(range(len(distribution_labels)))
+    ax1.set_xticklabels(distribution_labels, rotation=45, ha='right')
+    
+    for i, v in enumerate(distribution_counts):
+        ax1.text(i, v + v*0.01, f'{v:,}', ha='center', va='bottom', fontweight='bold')
+    
+    # 2. Cumulative percentage
+    cumulative_counts = distribution_summary.cumsum()
+    cumulative_percentages = cumulative_counts / cumulative_counts.iloc[-1] * 100
+    
+    ax2.plot(range(len(distribution_labels)), cumulative_percentages, 
+            marker='o', linewidth=3, markersize=8, color='#627EEA')
+    ax2.set_title('Cumulative Distribution of Multiple Contract Deployers', fontsize=14, fontweight='bold')
+    ax2.set_ylabel('Cumulative Percentage (%)')
+    ax2.set_xlabel('Contract Count Category')
+    ax2.set_xticks(range(len(distribution_labels)))
+    ax2.set_xticklabels(distribution_labels, rotation=45, ha='right')
+    ax2.grid(True, alpha=0.3)
+    
+    for i, v in enumerate(cumulative_percentages):
+        ax2.text(i, v + 1, f'{v:.1f}%', ha='center', va='bottom', fontweight='bold')
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_deployer_success_analysis():
+    """Plot success rate analysis between deployer types"""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 8))
+    
+    # 1. Success rate comparison
+    success_rates = [(single_contract_deployers['q50_lifespan'] > 0).mean() * 100,
+                    (multiple_contract_deployers['q50_lifespan'] > 0).mean() * 100]
+    deployer_labels = ['Single Contract', 'Multiple Contracts']
+    colors = ['#627EEA', '#ff6b35']
+    
+    bars1 = ax1.bar(deployer_labels, success_rates, color=colors, alpha=0.8)
+    ax1.set_title('Contract Success Rate by Deployer Type', fontsize=14, fontweight='bold')
+    ax1.set_ylabel('Success Rate (%)')
+    ax1.set_ylim(0, 100)
+    
+    for i, v in enumerate(success_rates):
+        ax1.text(i, v + 1, f'{v:.1f}%', ha='center', va='bottom', fontweight='bold')
+    
+    # 2. Lifespan distribution comparison (log scale)
+    single_nonzero = single_contract_deployers[single_contract_deployers['q50_lifespan'] > 0]['q50_lifespan']
+    multiple_nonzero = multiple_contract_deployers[multiple_contract_deployers['q50_lifespan'] > 0]['q50_lifespan']
+    
+    ax2.hist([single_nonzero, multiple_nonzero], bins=50, alpha=0.7, 
+            label=['Single Contract', 'Multiple Contracts'], color=colors, density=True)
+    ax2.set_title('Contract Lifespan Distribution (Non-Zero Only)', fontsize=14, fontweight='bold')
+    ax2.set_xlabel('Contract Lifespan (blocks)')
+    ax2.set_ylabel('Density')
+    ax2.set_xscale('log')
+    ax2.legend()
+    ax2.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.show()
+
+# %% Additional Analysis: Storage Efficiency and Concentration
+print("\n=== Advanced Deployer Analysis ===")
+
+# Storage efficiency analysis
+print("\n=== Storage Efficiency Analysis ===")
+single_avg_efficiency = (single_contract_deployers['sum_total_storage_slots'] / single_contract_deployers['count']).mean()
+multiple_avg_efficiency = (multiple_contract_deployers['sum_total_storage_slots'] / multiple_contract_deployers['count']).mean()
+
+print(f"Average storage slots per contract (Single deployers): {single_avg_efficiency:.1f}")
+print(f"Average storage slots per contract (Multiple deployers): {multiple_avg_efficiency:.1f}")
+print(f"Storage efficiency ratio (Multiple/Single): {multiple_avg_efficiency/single_avg_efficiency:.2f}")
+
+# Top performers analysis
+print(f"\n=== Top Multiple Contract Deployers Performance ===")
+top_10_multiple = multiple_contract_deployers.nlargest(10, 'count')
+top_10_stats = {
+    'avg_contracts_per_deployer': top_10_multiple['count'].mean(),
+    'avg_lifespan': top_10_multiple['q50_lifespan'].mean(),
+    'avg_storage_per_contract': top_10_multiple['slots_per_contract'].mean(),
+    'success_rate': (top_10_multiple['q50_lifespan'] > 0).mean() * 100
+}
+
+print(f"Top 10 multiple deployers average contracts: {top_10_stats['avg_contracts_per_deployer']:.1f}")
+print(f"Top 10 multiple deployers average lifespan: {top_10_stats['avg_lifespan']:.0f} blocks")
+print(f"Top 10 multiple deployers average storage per contract: {top_10_stats['avg_storage_per_contract']:.1f}")
+print(f"Top 10 multiple deployers success rate: {top_10_stats['success_rate']:.1f}%")
+
+# %% Contract Concentration Analysis by Top Deployers
+print(f"\n=== Contract Concentration Analysis ===")
+
+# Calculate total contracts
+total_contracts_all = contracts_by_deployer_df['count'].sum()
+
+# Sort deployers by contract count (descending)
+deployers_sorted = contracts_by_deployer_df.sort_values('count', ascending=False)
+
+# Calculate concentration for top N deployers
+top_ns = [1, 5, 10, 20, 100]
+concentration_results = []
+
+for top_n in top_ns:
+    top_n_deployers = deployers_sorted.head(top_n)
+    contracts_by_top_n = top_n_deployers['count'].sum()
+    percentage = (contracts_by_top_n / total_contracts_all) * 100
+    
+    concentration_results.append({
+        'top_n': top_n,
+        'contracts': contracts_by_top_n,
+        'percentage': percentage
+    })
+    
+    print(f"Top {top_n} deployer{'s' if top_n > 1 else ''}: {contracts_by_top_n:,} contracts ({percentage:.2f}%)")
+
+# Create DataFrame for visualization
+concentration_df = pd.DataFrame(concentration_results)
+
+def plot_contract_concentration():
+    """Plot contract concentration by top deployers"""
+    fig, ax = plt.subplots(figsize=(12, 8))
+    
+    bars = ax.bar(range(len(concentration_df)), concentration_df['percentage'], 
+                  color='#ff6b35', alpha=0.8)
+    ax.set_title('Contract Concentration by Top Deployers', fontsize=14, fontweight='bold')
+    ax.set_ylabel('Percentage of Total Contracts (%)')
+    ax.set_xlabel('Top N Deployers')
+    ax.set_xticks(range(len(concentration_df)))
+    ax.set_xticklabels([f'Top {n}' for n in concentration_df['top_n']])
+    
+    # Set y-axis limits to accommodate labels
+    max_value = concentration_df['percentage'].max()
+    ax.set_ylim(0, max_value * 1.15)
+    
+    for i, (idx, row) in enumerate(concentration_df.iterrows()):
+        percentage = row['percentage']
+        contracts = row['contracts']
+        ax.text(i, percentage + percentage*0.02, f'{percentage:.2f}%\n({contracts:,} contracts)', 
+                ha='center', va='bottom', fontweight='bold')
+    
+    plt.tight_layout()
+    plt.show()
+
+# %% Execute Deployer Analysis Visualizations
+print("\n=== Creating Deployer Analysis Visualizations ===")
+plot_deployer_count_comparison()
+plot_contract_count_comparison()
+plot_average_lifespan_comparison()
+plot_contract_concentration()
+
+# %% Analyze contracts by factory
 
 # %% ###### 2. CONTRACT SIZE ANALYSIS ######
 print("\n" + "="*50)
