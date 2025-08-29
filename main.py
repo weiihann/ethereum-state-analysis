@@ -235,6 +235,8 @@ ENGINE = Distributed('{cluster}', default, eoa_local, cityHash64(address));
     'erc20_local': """
 CREATE TABLE default.erc20_contracts_local on cluster '{cluster}' (
     address String,
+    deployer String,
+    factory String,
     lifespan UInt64,
     last_access_block UInt64,
     first_access_block UInt64,
@@ -265,6 +267,8 @@ ENGINE = Distributed('{cluster}', default, erc20_contracts_local, cityHash64(add
 CREATE TABLE default.erc721_contracts_local on cluster '{cluster}' (
     address String,
     lifespan UInt64,
+    deployer String,
+    factory String,
     last_access_block UInt64,
     first_access_block UInt64,
     total_storage_slots UInt64,
@@ -494,6 +498,8 @@ erc20_with_lifespan AS (
 )
 SELECT 
     ewfa.address, 
+    cg.deployer,
+    cg.factory,
     ewfa.lifespan,
     ewfa.last_access_block,
     ewfa.first_access_block,
@@ -511,7 +517,7 @@ SELECT
     cg.non_zero_lifespan_slots,
     cg.non_zero_lifespan_percentage
 FROM erc20_with_lifespan as ewfa
-GLOBAL LEFT JOIN default.contracts_grouped as cg 
+GLOBAL LEFT JOIN default.contracts as cg
     ON ewfa.address = cg.address
 """,
     'erc721': """
@@ -532,6 +538,8 @@ erc721_with_lifespan AS (
 SELECT 
     ewfa.address, 
     ewfa.lifespan, 
+    cg.deployer,
+    cg.factory,
     ewfa.last_access_block,
     ewfa.first_access_block,
     cg.total_storage_slots,
@@ -548,7 +556,7 @@ SELECT
     cg.non_zero_lifespan_slots,
     cg.non_zero_lifespan_percentage
 FROM erc721_with_lifespan as ewfa
-GLOBAL LEFT JOIN default.contracts_grouped as cg 
+GLOBAL LEFT JOIN default.contracts as cg 
     ON ewfa.address = cg.address
 """
 }
@@ -2385,7 +2393,93 @@ plot_contract_count_comparison()
 plot_average_lifespan_comparison()
 plot_contract_concentration()
 
-# %% Analyze contracts by factory
+# %% FACTORY ANALYSIS
+print("\n" + "="*60)
+print("FACTORY ANALYSIS")
+print("="*60)
+
+# Load contracts by factory data
+print("\n=== Loading Factory Data ===")
+contracts_by_factory_df = run_query("SELECT * FROM default.contracts_by_factory")
+print(f"Loaded {len(contracts_by_factory_df):,} unique factories")
+
+# Sort by contract count (descending) and add calculated fields
+contracts_by_factory_df = contracts_by_factory_df.sort_values('count', ascending=False).reset_index(drop=True)
+contracts_by_factory_df['slots_per_contract'] = contracts_by_factory_df['sum_total_storage_slots'] / contracts_by_factory_df['count']
+
+print("\n=== Basic Factory Statistics ===")
+total_factories = len(contracts_by_factory_df)
+total_contracts_from_factories = contracts_by_factory_df['count'].sum()
+avg_contracts_per_factory = contracts_by_factory_df['count'].mean()
+median_contracts_per_factory = contracts_by_factory_df['count'].median()
+max_contracts_by_single_factory = contracts_by_factory_df['count'].max()
+
+print(f"Total unique factories: {total_factories:,}")
+print(f"Total contracts from factories: {total_contracts_from_factories:,}")
+print(f"Average contracts per factory: {avg_contracts_per_factory:.2f}")
+print(f"Median contracts per factory: {median_contracts_per_factory:.0f}")
+print(f"Max contracts by single factory: {max_contracts_by_single_factory:,}")
+
+# Factory vs Individual Analysis
+print("\n=== Factory vs Individual Contract Analysis ===")
+
+# Categorize factories
+individual_factories = contracts_by_factory_df[contracts_by_factory_df['count'] == 1]
+multi_contract_factories = contracts_by_factory_df[contracts_by_factory_df['count'] > 1]
+
+print(f"Individual factories (1 contract): {len(individual_factories):,} ({len(individual_factories)/total_factories*100:.1f}%)")
+print(f"Multi-contract factories (>1 contract): {len(multi_contract_factories):,} ({len(multi_contract_factories)/total_factories*100:.1f}%)")
+
+# Create comparison summary
+factory_comparison = pd.DataFrame({
+    'factory_count': [len(individual_factories), len(multi_contract_factories)],
+    'total_contracts': [individual_factories['count'].sum(), multi_contract_factories['count'].sum()],
+    'total_storage_slots': [individual_factories['sum_total_storage_slots'].sum(), 
+                           multi_contract_factories['sum_total_storage_slots'].sum()],
+    'avg_contract_lifespan': [individual_factories['q50_lifespan'].mean(), 
+                             multi_contract_factories['q50_lifespan'].mean()],
+    'avg_storage_per_contract': [individual_factories['slots_per_contract'].mean(),
+                               multi_contract_factories['slots_per_contract'].mean()],
+    'success_rate': [(individual_factories['q50_lifespan'] > 0).mean() * 100,
+                    (multi_contract_factories['q50_lifespan'] > 0).mean() * 100]
+}, index=['Individual Factory', 'Multi-Contract Factory'])
+
+print("\n=== Factory Comparison Summary ===")
+print(factory_comparison.round(2))
+
+# Top factories analysis
+print(f"\n=== Top Factories by Contract Count ===")
+top_ns = [1, 2, 5, 20, 100]
+total_contracts_all_factories = contracts_by_factory_df['count'].sum()
+
+for top_n in top_ns:
+    top_n_factories = contracts_by_factory_df.head(top_n)
+    contracts_by_top_n = top_n_factories['count'].sum()
+    percentage = (contracts_by_top_n / total_contracts_all_factories) * 100
+    
+    print(f"Top {top_n} factor{'ies' if top_n > 1 else 'y'}: {contracts_by_top_n:,} contracts ({percentage:.2f}%)")
+
+# Top 20 factories details
+print(f"\n=== Top 20 Factories Details ===")
+top_20_factories = contracts_by_factory_df.head(20)[['factory', 'count', 'q50_lifespan', 'sum_total_storage_slots', 'slots_per_contract']]
+print(top_20_factories)
+
+# Multi-contract factory distribution
+print(f"\n=== Multi-Contract Factory Distribution ===")
+factory_count_bins = [1, 2, 5, 10, 50, 100, 500, float('inf')]
+factory_count_labels = ['2 contracts', '3-5 contracts', '6-10 contracts', 
+                       '11-50 contracts', '51-100 contracts', '101-500 contracts', '500+ contracts']
+
+multi_contract_factories['contract_count_category'] = pd.cut(
+    multi_contract_factories['count'], 
+    bins=factory_count_bins, 
+    labels=factory_count_labels, 
+    right=True, 
+    include_lowest=False
+)
+
+factory_distribution_summary = multi_contract_factories['contract_count_category'].value_counts().sort_index()
+print(factory_distribution_summary)
 
 # %% ###### 2. CONTRACT SIZE ANALYSIS ######
 print("\n" + "="*50)
@@ -2436,6 +2530,92 @@ print(f"Percentage without storage: {without_storage/total_contracts_storage*100
 print("\n=== Creating Storage Usage Pie Chart ===")
 plot_storage_usage_pie_chart(storage_usage_df)
 print_storage_usage_summary(storage_usage_df)
+
+# %% Storage Slot Distribution by Lifespan Analysis
+print("\n=== Storage Slot Distribution by Lifespan Analysis ===")
+
+# Query storage slot data grouped by lifespan categories
+storage_slot_lifespan_query = """
+SELECT 
+    CASE 
+        WHEN lifespan = 0 THEN 'Zero Lifespan'
+        WHEN lifespan <= 2628700 THEN ' Up to 1 Year'
+        WHEN lifespan <= 5257400 THEN '1 to 2 Years'
+        WHEN lifespan <= 7886100 THEN '2 to 3 Years'
+        WHEN lifespan <= 10514800 THEN '3 to 4 Years'
+        WHEN lifespan <= 13143500 THEN '4 to 5 Years'
+        WHEN lifespan <= 15772200 THEN '5 to 6 Years'
+        WHEN lifespan <= 18400900 THEN '6 to 7 Years'
+        WHEN lifespan <= 21029600 THEN '7 to 8 Years'
+        ELSE 'Over 8 Years'
+    END as lifespan_category,
+    COUNT(*) as total_storage_slots
+FROM default.storage_lifespan
+GROUP BY lifespan_category
+ORDER BY
+    CASE
+        WHEN lifespan_category = 'Zero Lifespan' THEN 0
+        WHEN lifespan_category = ' Up to 1 Year' THEN 1
+        WHEN lifespan_category = '1 to 2 Years' THEN 2
+        WHEN lifespan_category = '2 to 3 Years' THEN 3
+        WHEN lifespan_category = '3 to 4 Years' THEN 4
+        WHEN lifespan_category = '4 to 5 Years' THEN 5
+        WHEN lifespan_category = '5 to 6 Years' THEN 6
+        WHEN lifespan_category = '6 to 7 Years' THEN 7
+        WHEN lifespan_category = '7 to 8 Years' THEN 8
+        WHEN lifespan_category = 'Over 8 Years' THEN 9
+    END
+"""
+
+storage_slot_distribution = run_query(storage_slot_lifespan_query)
+print("Storage Slot Distribution by Lifespan:")
+print(storage_slot_distribution)
+
+# Calculate percentages
+total_slots = storage_slot_distribution['total_storage_slots'].sum()
+storage_slot_distribution['percentage'] = (storage_slot_distribution['total_storage_slots'] / total_slots) * 100
+
+def plot_storage_slot_lifespan_distribution():
+    """Plot storage slot distribution by lifespan category"""
+    fig, ax = plt.subplots(figsize=(14, 10))
+    
+    categories = storage_slot_distribution['lifespan_category']
+    slot_counts = storage_slot_distribution['total_storage_slots']
+    percentages = storage_slot_distribution['percentage']
+    
+    # Create horizontal bar chart
+    bars = ax.barh(range(len(categories)), slot_counts, color='#627EEA', alpha=0.8)
+    ax.set_title('Storage Slot Distribution by Lifespan Category', fontsize=16, fontweight='bold', pad=20)
+    ax.set_xlabel('Number of Storage Slots', fontsize=12)
+    ax.set_ylabel('Lifespan Category', fontsize=12)
+    ax.set_yticks(range(len(categories)))
+    ax.set_yticklabels(categories)
+    
+    # Add value labels on bars
+    max_width = slot_counts.max()
+    for i, (count, pct) in enumerate(zip(slot_counts, percentages)):
+        # Smart label positioning
+        if count > max_width * 0.6:  # Large bars - label inside
+            label_x = count * 0.98
+            ha = 'right'
+            color = 'white'
+        else:  # Small bars - label outside
+            label_x = count + max_width * 0.01
+            ha = 'left'
+            color = 'black'
+        
+        ax.text(label_x, i, f'{count:,} ({pct:.1f}%)', 
+               ha=ha, va='center', fontsize=10, fontweight='bold', color=color)
+    
+    # Extend x-axis to accommodate outside labels
+    ax.set_xlim(0, max_width * 1.2)
+    
+    plt.tight_layout()
+    plt.show()
+
+# Execute the plot
+plot_storage_slot_lifespan_distribution()
+
 
 # %% ###### 4. TOKEN CONTRACT COMPARISON ######
 print("\n" + "="*50)
