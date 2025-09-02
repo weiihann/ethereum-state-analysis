@@ -97,7 +97,7 @@ ENGINE = Distributed('{cluster}', default, contracts_grouped_local, cityHash64(a
 CREATE TABLE default.contracts_local on cluster '{cluster}' (
     address String,
     n_code_bytes UInt32,
-    code_hash String,
+    temp_code_hash String,
     deployer String,
     factory String,
     last_access_block UInt64,
@@ -350,7 +350,7 @@ WITH contract_info AS (
     SELECT 
         DISTINCT contract_address as address,
         min(n_code_bytes) as n_code_bytes,
-        argMax(code_hash, block_number) as code_hash,
+        argMax(cityHash64(code), block_number) as temp_code_hash,
         argMax(deployer, block_number) as deployer,
         argMax(factory, block_number) as factory
     FROM default.canonical_execution_contracts FINAL
@@ -364,7 +364,7 @@ contracts_with_lifespan AS (
         al.last_access_block,
         al.first_access_block,
         ci.n_code_bytes,
-        ci.code_hash,
+        ci.temp_code_hash,
         ci.deployer,
         ci.factory
     FROM default.accounts_lifespan_v2 as al
@@ -373,7 +373,7 @@ contracts_with_lifespan AS (
 SELECT 
     cwfa.address,
     cwfa.n_code_bytes,
-    cwfa.code_hash,
+    cwfa.temp_code_hash,
     cwfa.deployer,
     cwfa.factory,
     cwfa.last_access_block,
@@ -399,7 +399,7 @@ GLOBAL LEFT JOIN default.contracts_grouped as cg
     'contracts_by_code_hash': """
 INSERT INTO default.contracts_by_code_hash
 SELECT
-    code_hash,
+    temp_code_hash,
     COUNT(*) as count,
     SUM(total_storage_slots) as sum_total_storage_slots,
     MIN(lifespan) as min_lifespan,
@@ -419,7 +419,7 @@ SELECT
     SUM(non_zero_lifespan_slots) as non_zero_lifespan_slots,
     non_zero_lifespan_slots * 100.0 / SUM(total_storage_slots) as non_zero_lifespan_slots_percentage
 FROM default.contracts
-GROUP BY code_hash
+GROUP BY temp_code_hash
 """,
     'contracts_by_deployer': """
 INSERT INTO default.contracts_by_deployer
@@ -651,7 +651,7 @@ def setup_all_tables():
     erc20_final_count = check_table_exists_and_count("erc20_contracts")
     erc721_final_count = check_table_exists_and_count("erc721_contracts")
 
-    print(f"Accounts Lifespan V2 table: {accounts_lifespan_v2_final_count:,} rows")
+    print(f"Accounts Activity Span V2 table: {accounts_lifespan_v2_final_count:,} rows")
     print(f"Contracts Grouped table: {contracts_grouped_final_count:,} rows")
     print(f"Contracts table: {contracts_final_count:,} rows")
     print(f"EOA table: {eoa_final_count:,} rows")
@@ -861,7 +861,7 @@ def get_comprehensive_temporal_analysis(table_name, account_type):
         COUNT(*) as account_count,
         COUNT(*) as total_{account_type},  -- Alias for backward compatibility
         COUNT(*) / (block_end - block_start + 1) as accounts_per_block,
-        -- Lifespan distribution metrics (all accounts)
+        -- Activity Span distribution metrics (all accounts)
         MIN(lifespan) as min_lifespan,
         MAX(lifespan) as max_lifespan,
         quantile(0.25)(lifespan) as p25_lifespan,
@@ -1023,19 +1023,33 @@ import warnings
 
 warnings.filterwarnings('ignore')
 
+# Standardized color palette
+STANDARD_COLORS = [
+    '#36364C',  # Dark blue-gray
+    '#F9EC7B',  # Yellow
+    '#54BC7A',  # Green
+    '#0DAFD2',  # Light blue
+    '#667BBC',  # Blue
+    '#9E69AC',  # Purple
+    '#F58B77'   # Orange-red
+]
+
 # Set style for better visualizations
 plt.style.use('default')
-sns.set_palette("husl")
+sns.set_palette(STANDARD_COLORS)
 plt.rcParams['figure.figsize'] = (12, 8)
+plt.rcParams['axes.prop_cycle'] = plt.cycler(color=STANDARD_COLORS)
 
-def plot_distribution_histogram(data_df, title, account_type, color='#627EEA'):
+def plot_distribution_histogram(data_df, title, account_type, color=None):
     """Create a histogram for lifespan distribution"""
+    if color is None:
+        color = STANDARD_COLORS[0]
     plt.figure(figsize=(14, 8))
     plt.bar(data_df['lifespan_bin'], data_df['count'], 
             width=900, alpha=0.8, edgecolor=color, color=color)
     
     plt.ylabel('Count (log scale)', fontsize=12)
-    plt.xlabel('Lifespan (blocks)', fontsize=12)
+    plt.xlabel('Activity Span (blocks)', fontsize=12)
     plt.title(title, fontsize=14, fontweight='bold')
     plt.yscale('log')
     plt.grid(True, alpha=0.3)
@@ -1049,7 +1063,7 @@ def plot_distribution_histogram(data_df, title, account_type, color='#627EEA'):
     plt.tight_layout()
     plt.show()
 
-def create_boxplot_from_quantiles(df, title="Accounts Lifespan by Ethereum Network Upgrades"):
+def create_boxplot_from_quantiles(df, title="Accounts Activity Span by Ethereum Network Upgrades"):
     """Create boxplot using pre-calculated quantiles"""
     plt.figure(figsize=(16, 10))
     
@@ -1090,18 +1104,18 @@ def create_boxplot_from_quantiles(df, title="Accounts Lifespan by Ethereum Netwo
     
     # Customize the boxplot
     for patch in bp['boxes']:
-        patch.set_facecolor('#627EEA')
+        patch.set_facecolor(STANDARD_COLORS[4])  # Blue
         patch.set_alpha(0.7)
     
     for element in ['whiskers', 'fliers', 'medians', 'caps']:
-        plt.setp(bp[element], color='#2E4BC6')
+        plt.setp(bp[element], color=STANDARD_COLORS[0])  # Dark blue-gray
     
     # Add theoretical maximum lifespan as points only (no lines, but with legend)
     x_positions = range(1, len(era_names) + 1)
-    plt.scatter(x_positions, theoretical_max_lifespans, color='red', s=20, alpha=0.8, 
-                zorder=5, label='Max Possible Lifespan')
+    plt.scatter(x_positions, theoretical_max_lifespans, color=STANDARD_COLORS[6], s=20, alpha=0.8, 
+                zorder=5, label='Max Possible Activity Span')
     
-    plt.ylabel('Lifespan (blocks)', fontsize=12)
+    plt.ylabel('Activity Span (blocks)', fontsize=12)
     plt.xlabel('Timeline', fontsize=12)
     plt.title(title, fontsize=14, fontweight='bold')
     plt.xticks(rotation=45)
@@ -1126,9 +1140,9 @@ def plot_accounts_per_block_comparison(contracts_df, eoa_df):
     
     # Create the bars
     bars1 = plt.bar(x_pos - width/2, contracts_accounts_per_block, width, 
-                    label='Contracts', color='#ff6b35', alpha=0.8)
+                    label='Contracts', color=STANDARD_COLORS[6], alpha=0.8)  # Orange-red
     bars2 = plt.bar(x_pos + width/2, eoa_accounts_per_block, width,
-                    label='EOAs', color='#627EEA', alpha=0.8)
+                    label='EOAs', color=STANDARD_COLORS[4], alpha=0.8)  # Blue
     
     # Customize the chart
     plt.xlabel('Ethereum Network Upgrade Eras', fontsize=12)
@@ -1170,10 +1184,10 @@ def plot_zero_lifespan_timeline(timeline_df, account_type):
     
     # Create the stacked bars (accounts per block)
     bars_zero = ax1.bar(x_pos, zero_per_block, width, 
-                       label=f'Zero Lifespan {account_type} per Block', color='#ff6b35', alpha=0.8)
+                       label=f'Zero Activity Span {account_type} per Block', color=STANDARD_COLORS[6], alpha=0.8)  # Orange-red
     bars_non_zero = ax1.bar(x_pos, non_zero_per_block, width, 
-                           bottom=zero_per_block, label=f'Non-Zero Lifespan {account_type} per Block', 
-                           color='#627EEA', alpha=0.8)
+                           bottom=zero_per_block, label=f'Non-Zero Activity Span {account_type} per Block', 
+                           color=STANDARD_COLORS[4], alpha=0.8)  # Blue
     
     # Customize the primary y-axis (accounts per block)
     ax1.set_xlabel('Timeline', fontsize=12)
@@ -1198,7 +1212,7 @@ def plot_zero_lifespan_timeline(timeline_df, account_type):
                  ha='center', va='bottom', fontsize=10, fontweight='bold')
     
     # Title and legend
-    plt.title(f'Zero Lifespan {account_type} per Block by Timeline', 
+    plt.title(f'Zero Activity Span {account_type} per Block by Timeline', 
               fontsize=14, fontweight='bold', pad=20)
     ax1.legend(loc='upper left')
     
@@ -1222,15 +1236,15 @@ def plot_contract_size_stacked_bar(size_df):
     
     # Create the stacked bars
     bars_zero = ax.bar(x_pos, zero_counts, width, 
-                       label='Zero Lifespan Contracts', color='#ff6b35', alpha=0.8)
+                       label='Zero Activity Span Contracts', color=STANDARD_COLORS[6], alpha=0.8)  # Orange-red
     bars_non_zero = ax.bar(x_pos, non_zero_counts, width, 
-                           bottom=zero_counts, label='Non-Zero Lifespan Contracts', 
-                           color='#627EEA', alpha=0.8)
+                           bottom=zero_counts, label='Non-Zero Activity Span Contracts', 
+                           color=STANDARD_COLORS[4], alpha=0.8)  # Blue
     
     # Customize the chart
     ax.set_xlabel('Contract Size Category', fontsize=14)
     ax.set_ylabel('Contract Count', fontsize=14)
-    ax.set_title('Zero vs Non-Zero Lifespan Contracts by Size Category', 
+    ax.set_title('Zero vs Non-Zero Activity Span Contracts by Size Category', 
                  fontsize=16, fontweight='bold', pad=20)
     ax.set_xticks(x_pos)
     ax.set_xticklabels(categories, rotation=45, ha='right', fontsize=12)
@@ -1267,7 +1281,7 @@ def plot_storage_usage_pie_chart(storage_usage_df):
         storage_usage_df['contracts_with_storage_slots'].values[0],
         storage_usage_df['contracts_without_storage_slots'].values[0]
     ]
-    colors = ['#627EEA', '#ff6b35']
+    colors = [STANDARD_COLORS[4], STANDARD_COLORS[6]]  # Blue, Orange-red
     
     # Create pie chart with custom autopct function to show both percentage and count
     def autopct_format(pct):
@@ -1317,13 +1331,13 @@ def plot_token_storage_boxplot(combined_tokens_df):
     bp = plt.boxplot(box_data, labels=labels, patch_artist=True, showfliers=True)
     
     # Customize the boxplot
-    colors = ['#627EEA', '#ff6b35']
+    colors = [STANDARD_COLORS[4], STANDARD_COLORS[6]]  # Blue, Orange-red
     for patch, color in zip(bp['boxes'], colors):
         patch.set_facecolor(color)
         patch.set_alpha(0.7)
     
     for element in ['whiskers', 'fliers', 'medians', 'caps']:
-        plt.setp(bp[element], color='#2E4BC6')
+        plt.setp(bp[element], color=STANDARD_COLORS[0])
     
     plt.ylabel('Total Storage Slots (log scale)', fontsize=12)
     plt.xlabel('Token Type', fontsize=12)
@@ -1359,17 +1373,17 @@ def plot_token_slot_lifespan_boxplot(combined_tokens_df):
     bp = plt.boxplot(box_data, labels=labels, patch_artist=True, showfliers=True)
     
     # Customize the boxplot
-    colors = ['#627EEA', '#ff6b35']
+    colors = [STANDARD_COLORS[4], STANDARD_COLORS[6]]  # Blue, Orange-red
     for patch, color in zip(bp['boxes'], colors):
         patch.set_facecolor(color)
         patch.set_alpha(0.7)
     
     for element in ['whiskers', 'fliers', 'medians', 'caps']:
-        plt.setp(bp[element], color='#2E4BC6')
+        plt.setp(bp[element], color=STANDARD_COLORS[0])
     
-    plt.ylabel('Median Slot Lifespan (blocks, log scale)', fontsize=12)
+    plt.ylabel('Median Slot Activity Span (blocks, log scale)', fontsize=12)
     plt.xlabel('Token Type', fontsize=12)
-    plt.title('Distribution of Median Storage Slot Lifespan: ERC20 vs ERC721 Contracts', fontsize=14, fontweight='bold')
+    plt.title('Distribution of Median Storage Slot Activity Span: ERC20 vs ERC721 Contracts', fontsize=14, fontweight='bold')
     plt.yscale('log')
     plt.grid(True, alpha=0.3, axis='y')
     
@@ -1457,23 +1471,23 @@ print("="*50)
 # Get basic statistics
 print("\n=== Basic Statistics ===")
 contracts_stats_df = get_contract_stats()
-print("Contract Lifespan Statistics:")
+print("Contract Activity Span Statistics:")
 print(contracts_stats_df)
 
 eoa_stats_df = get_eoa_stats()
-print("\nEOA Account Lifespan Statistics:")
+print("\nEOA Account Activity Span Statistics:")
 print(eoa_stats_df)
 
 erc20_stats_df = get_erc20_stats()
-print("\nERC20 Account Lifespan Statistics:")
+print("\nERC20 Account Activity Span Statistics:")
 print(erc20_stats_df)
 
 erc721_stats_df = get_erc721_stats()
-print("\nERC721 Account Lifespan Statistics:")
+print("\nERC721 Account Activity Span Statistics:")
 print(erc721_stats_df)
 
 # %% Analyze zero lifespan accounts
-print("\n=== Zero Lifespan Analysis ===")
+print("\n=== Zero Activity Span Analysis ===")
 
 # Contracts
 contracts_zero_df = get_zero_lifespan_counts("contracts", "contracts")
@@ -1492,38 +1506,38 @@ print("\n=== Creating Distribution Plots ===")
 
 # EOA Distribution
 eoa_dist_df = get_distribution_data("eoa")
-plot_distribution_histogram(eoa_dist_df, "EOA Account Lifespan Distribution", "EOA Accounts", '#627EEA')
+plot_distribution_histogram(eoa_dist_df, "EOA Account Activity Span Distribution", "EOA Accounts", STANDARD_COLORS[4])
 
 # Contract Distribution
 contract_dist_df = get_distribution_data("contracts")
-plot_distribution_histogram(contract_dist_df, "Contract Account Lifespan Distribution", "Contract Accounts", '#ff6b35')
+plot_distribution_histogram(contract_dist_df, "Contract Account Activity Span Distribution", "Contract Accounts", STANDARD_COLORS[6])
 
 # %% Temporal analysis by era
 print("\n=== Temporal Analysis by Network Upgrade Eras ===")
 
 temporal_contracts_df = get_temporal_analysis("contracts", "contracts")
-print("Contract Lifespan Evolution by Era:")
+print("Contract Activity Span Evolution by Era:")
 print(temporal_contracts_df.head(20))
 
 temporal_eoa_df = get_temporal_analysis("eoa", "eoa")
-print("\nEOA Lifespan Evolution by Era:")
+print("\nEOA Activity Span Evolution by Era:")
 print(temporal_eoa_df.head(20))
 
 temporal_erc20_df = get_temporal_analysis("erc20_contracts", "erc20")
-print("\nERC20 Lifespan Evolution by Era:")
+print("\nERC20 Activity Span Evolution by Era:")
 print(temporal_erc20_df.head(20))
 
 temporal_erc721_df = get_temporal_analysis("erc721_contracts", "erc721")
-print("\nERC721 Lifespan Evolution by Era:")
+print("\nERC721 Activity Span Evolution by Era:")
 print(temporal_erc721_df.head(20))
 
 # %% Create temporal boxplots
 print("\n=== Creating Temporal Boxplots ===")
 
-create_boxplot_from_quantiles(temporal_contracts_df, "Contract Lifespan by Ethereum Network Upgrades")
-create_boxplot_from_quantiles(temporal_eoa_df, "EOA Lifespan by Ethereum Network Upgrades")
-create_boxplot_from_quantiles(temporal_erc20_df, "ERC20 Lifespan by Ethereum Network Upgrades")
-create_boxplot_from_quantiles(temporal_erc721_df, "ERC721 Lifespan by Ethereum Network Upgrades")
+create_boxplot_from_quantiles(temporal_contracts_df, "Contract Activity Span by Ethereum Network Upgrades")
+create_boxplot_from_quantiles(temporal_eoa_df, "EOA Activity Span by Ethereum Network Upgrades")
+create_boxplot_from_quantiles(temporal_erc20_df, "ERC20 Activity Span by Ethereum Network Upgrades")
+create_boxplot_from_quantiles(temporal_erc721_df, "ERC721 Activity Span by Ethereum Network Upgrades")
 
 # %% Accounts per block comparison
 print("\n=== Creating Accounts per Block Comparison ===")
@@ -1532,10 +1546,146 @@ plot_accounts_per_block_comparison(temporal_contracts_df, temporal_eoa_df)
 print_summary_statistics(temporal_contracts_df, temporal_eoa_df)
 
 # %% Plot zero lifespan timelines
-print("\n=== Creating Zero Lifespan Timeline Plots ===")
+print("\n=== Creating Zero Activity Span Timeline Plots ===")
 
 plot_zero_lifespan_timeline(temporal_contracts_df, "Contracts")
 plot_zero_lifespan_timeline(temporal_eoa_df, "EOAs")
+
+# %% Account Distribution by Activity Span Category
+print("\n=== Creating Account Distribution by Activity Span Category ===")
+
+def get_account_lifespan_distribution(account_type):
+    """Get account distribution by lifespan category using SQL queries"""
+    # Define yearly blocks and categorization logic
+    blocks_per_year = 2628700
+    
+    if account_type == "Contract":
+        table_name = "default.contracts"
+    elif account_type == "EOA":
+        table_name = "default.eoa"
+    elif account_type == "ERC20":
+        table_name = "default.erc20_contracts"
+    elif account_type == "ERC721":
+        table_name = "default.erc721_contracts"
+    else:
+        raise ValueError(f"Unknown account type: {account_type}")
+    
+    query = f"""
+    SELECT
+        CASE
+            WHEN lifespan = 0 THEN '00 - Zero Activity Span'
+            WHEN lifespan <= {blocks_per_year} THEN '01 - Up to 1 Year'
+            WHEN lifespan <= {2 * blocks_per_year} THEN '02 - 1 to 2 Years'
+            WHEN lifespan <= {3 * blocks_per_year} THEN '03 - 2 to 3 Years'
+            WHEN lifespan <= {4 * blocks_per_year} THEN '04 - 3 to 4 Years'
+            WHEN lifespan <= {5 * blocks_per_year} THEN '05 - 4 to 5 Years'
+            WHEN lifespan <= {6 * blocks_per_year} THEN '06 - 5 to 6 Years'
+            WHEN lifespan <= {7 * blocks_per_year} THEN '07 - 6 to 7 Years'
+            WHEN lifespan <= {8 * blocks_per_year} THEN '08 - 7 to 8 Years'
+            ELSE '09 - Over 8 Years'
+        END as lifecycle_category,
+        COUNT(*) as count
+    FROM {table_name}
+    GROUP BY lifecycle_category
+    ORDER BY lifecycle_category
+    """
+    
+    result_df = run_query(query)
+    result_df['account_type'] = account_type
+    return result_df
+
+def plot_single_account_lifespan_distribution(account_type):
+    """Plot account distribution by lifespan category for a single account type"""
+    print(f"Processing {account_type}...")
+    
+    try:
+        account_data = get_account_lifespan_distribution(account_type)
+    except Exception as e:
+        print(f"Error processing {account_type}: {e}")
+        return
+    
+    if len(account_data) == 0:
+        print(f"No data available for {account_type}")
+        return
+    
+    # Sort by category for consistent ordering
+    account_data = account_data.sort_values('lifecycle_category')
+    
+    # Create the plot
+    fig, ax = plt.subplots(figsize=(12, 8))
+    
+    # Define colors based on lifespan categories
+    def get_category_color(category):
+        category_label = category.split(' - ')[1] if ' - ' in category else category
+        if 'Zero Activity Span' in category_label:
+            return STANDARD_COLORS[1]  # Blue for Zero Activity Span
+        elif 'Up to 1 Year' in category_label:
+            return STANDARD_COLORS[6]  # Orange-red for Up to 1 Year
+        else:
+            # Use other colors from palette for remaining categories
+            standard_colors_cycle = STANDARD_COLORS * 2
+            # Map based on index, skipping the first two colors already used
+            remaining_colors = [STANDARD_COLORS[0], STANDARD_COLORS[4], STANDARD_COLORS[2], 
+                               STANDARD_COLORS[3], STANDARD_COLORS[5]]
+            return remaining_colors[hash(category_label) % len(remaining_colors)]
+    
+    # Create horizontal bar chart
+    bar_colors = [get_category_color(cat) for cat in account_data['lifecycle_category']]
+    bars = ax.barh(range(len(account_data)), account_data['count'], color=bar_colors)
+    
+    # Set labels
+    ax.set_yticks(range(len(account_data)))
+    ax.set_yticklabels([cat.split(' - ')[1] for cat in account_data['lifecycle_category']], 
+                      fontsize=10)
+    ax.set_xlabel('Number of Accounts', fontsize=12)
+    
+    # Add total count in title
+    total_accounts = account_data['count'].sum()
+    ax.set_title(f'{account_type} Distribution by Activity Span (Total: {total_accounts:,})', 
+                fontsize=14, fontweight='bold')
+    
+    # Add value labels on bars
+    max_width = max(account_data['count'])
+    for bar in bars:
+        width = bar.get_width()
+        # For very large bars, put label inside; for smaller bars, outside
+        if width > max_width * 0.6:  # Large bars - label inside
+            label_x = width * 0.98
+            ha = 'right'
+        else:  # Small bars - label outside
+            label_x = width + max_width * 0.01
+            ha = 'left'
+        
+        ax.text(label_x, bar.get_y() + bar.get_height()/2.,
+               f'{int(width):,}', ha=ha, va='center', fontsize=9, 
+               color='black', fontweight='bold')
+    
+    # Adjust x-axis limits to ensure all labels fit
+    ax.set_xlim(0, max_width * 1.15)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    # Print summary for this account type
+    zero_lifespan = account_data[account_data['lifecycle_category'] == '00 - Zero Activity Span']['count'].sum()
+    old_accounts = account_data[account_data['lifecycle_category'].str.startswith(('07', '08', '09'))]['count'].sum()
+    
+    print(f"\n{account_type} Summary:")
+    print(f"  Total accounts: {total_accounts:,}")
+    print(f"  Zero lifespan: {zero_lifespan:,} ({zero_lifespan/total_accounts*100:.1f}%)")
+    print(f"  6+ years old: {old_accounts:,} ({old_accounts/total_accounts*100:.1f}%)")
+
+def plot_account_lifespan_distribution():
+    """Plot account distribution by lifespan category for different account types"""
+    print("Creating separate plots for each account type...")
+    
+    account_types = ["Contract", "EOA", "ERC20", "ERC721"]
+    
+    for account_type in account_types:
+        plot_single_account_lifespan_distribution(account_type)
+
+# Execute the analysis
+plot_account_lifespan_distribution()
 
 # %% Code Hash Analysis
 print("\n" + "="*50)
@@ -1558,13 +1708,17 @@ print(f"Unique code hashes: {total_hashes:,}")
 print(f"Total contracts: {total_contracts:,}")
 print(f"Average contracts per code hash: {avg_contracts_per_hash:.2f}")
 
-# Top 5 code hashes by count
-print("\n=== Top 5 Code Hashes by Contract Count ===")
-top_by_count = contracts_by_code_hash_df.nlargest(5, 'count')[['code_hash', 'count', 'q50_lifespan', 'sum_total_storage_slots', 'slots_per_contract', 'zero_lifespan_percentage']]
-print(top_by_count)
+# Top code hashes by contract count - multiple tiers
+print("\n=== Top Code Hashes by Contract Count ===")
+columns_to_show = ['code_hash', 'count', 'q50_lifespan', 'sum_total_storage_slots', 'slots_per_contract', 'zero_lifespan_percentage']
+
+for top_n in [1, 5, 10, 100]:
+    print(f"\n--- Top {top_n} Code Hash{'es' if top_n > 1 else ''} by Contract Count ---")
+    top_n_by_count = contracts_by_code_hash_df.nlargest(top_n, 'count')[columns_to_show]
+    print(top_n_by_count)
 
 # Top 5 code hashes by median lifespan (only considering hashes with >= 100 contracts)
-print("\n=== Top 5 Code Hashes by Median Lifespan (min 100 contracts) ===")
+print("\n=== Top 5 Code Hashes by Median Activity Span (min 100 contracts) ===")
 significant_hashes = contracts_by_code_hash_df[contracts_by_code_hash_df['count'] >= 100]
 top_by_lifespan = significant_hashes.nlargest(5, 'q50_lifespan')[['code_hash', 'count', 'q50_lifespan', 'sum_total_storage_slots', 'slots_per_contract', 'zero_lifespan_percentage']]
 print(top_by_lifespan)
@@ -1595,6 +1749,9 @@ pattern_analysis = contracts_by_code_hash_df.groupby('pattern_type').agg({
     'count': 'sum',
     'sum_total_storage_slots': 'sum',
     'q50_lifespan': 'mean',
+    'q75_lifespan': 'mean',
+    'q90_lifespan': 'mean',
+    'q95_lifespan': 'mean',
     'zero_lifespan_percentage': 'mean'
 }).rename(columns={'code_hash': 'unique_patterns'})
 
@@ -1633,12 +1790,29 @@ print(f"• Top 10 code patterns control {top_10_storage_pct:.1f}% of total stor
 print(f"• Top 100 code patterns control {top_100_storage_pct:.1f}% of total storage") 
 print(f"• Top 1,000 code patterns control {top_1000_storage_pct:.1f}% of total storage")
 
+# Calculate cumulative contract count contribution
+contracts_sorted_by_count = contracts_by_code_hash_df.sort_values('count', ascending=False).copy()
+contracts_sorted_by_count['cumulative_contracts'] = contracts_sorted_by_count['count'].cumsum()
+contracts_sorted_by_count['cumulative_contracts_pct'] = (contracts_sorted_by_count['cumulative_contracts'] / contracts_sorted_by_count['count'].sum() * 100)
+
+# Find contract count concentration thresholds
+top_1_contracts_pct = contracts_sorted_by_count.head(1)['cumulative_contracts_pct'].iloc[-1]
+top_5_contracts_pct = contracts_sorted_by_count.head(5)['cumulative_contracts_pct'].iloc[-1]
+top_10_contracts_pct = contracts_sorted_by_count.head(10)['cumulative_contracts_pct'].iloc[-1]
+top_100_contracts_pct = contracts_sorted_by_count.head(100)['cumulative_contracts_pct'].iloc[-1]
+
+print(f"\nContract Count Concentration:")
+print(f"• Top 1 code pattern represents {top_1_contracts_pct:.1f}% of total contracts")
+print(f"• Top 5 code patterns represent {top_5_contracts_pct:.1f}% of total contracts")
+print(f"• Top 10 code patterns represent {top_10_contracts_pct:.1f}% of total contracts")
+print(f"• Top 100 code patterns represent {top_100_contracts_pct:.1f}% of total contracts")
+
 print(f"\nTop 10 Storage-Heavy Patterns:")
 storage_heavy = contracts_sorted_by_storage.head(10)[['code_hash', 'count', 'sum_total_storage_slots', 'slots_per_contract', 'pattern_type']]
 storage_heavy['storage_pct'] = (storage_heavy['sum_total_storage_slots'] / contracts_sorted_by_storage['sum_total_storage_slots'].sum() * 100).round(2)
 print(storage_heavy)
 
-# 3. Contract Lifecycle Analysis by Median Lifespan
+# 3. Contract Lifecycle Analysis by Median Activity Span
 print("\n=== 3. CONTRACT LIFECYCLE BY MEDIAN LIFESPAN ===")
 
 # Define lifecycle categories by median lifespan (1 year = 2628700 blocks)
@@ -1647,7 +1821,7 @@ blocks_per_year = 2628700
 def categorize_lifespan(q50_lifespan):
     """Categorize contracts by median lifespan in yearly intervals"""
     if q50_lifespan == 0:
-        return '00 - Zero Lifespan'
+        return '00 - Zero Activity Span'
     elif q50_lifespan <= blocks_per_year:
         return '01 - Up to 1 Year'
     elif q50_lifespan <= 2 * blocks_per_year:
@@ -1683,10 +1857,10 @@ lifecycle_analysis['storage_percentage'] = (lifecycle_analysis['sum_total_storag
 # Sort by category order
 lifecycle_analysis = lifecycle_analysis.sort_index()
 
-print("Contract Lifecycle by Median Lifespan:")
+print("Contract Lifecycle by Median Activity Span:")
 print(lifecycle_analysis)
 
-print(f"\nLifespan Distribution Insights:")
+print(f"\nActivity Span Distribution Insights:")
 for category in lifecycle_analysis.index:
     patterns = lifecycle_analysis.loc[category, 'unique_patterns']
     contracts = lifecycle_analysis.loc[category, 'contract_percentage']
@@ -1698,9 +1872,9 @@ for category in lifecycle_analysis.index:
 print(f"\n=== Top Patterns by Lifecycle Category ===")
 
 # Zero lifespan patterns
-zero_lifespan_patterns = contracts_by_code_hash_df[contracts_by_code_hash_df['lifecycle_category'] == '00 - Zero Lifespan'].nlargest(3, 'count')
+zero_lifespan_patterns = contracts_by_code_hash_df[contracts_by_code_hash_df['lifecycle_category'] == '00 - Zero Activity Span'].nlargest(3, 'count')
 if len(zero_lifespan_patterns) > 0:
-    print(f"\nTop 3 Zero Lifespan Patterns:")
+    print(f"\nTop 3 Zero Activity Span Patterns:")
     print(zero_lifespan_patterns[['code_hash', 'count', 'sum_total_storage_slots', 'zero_lifespan_percentage']])
 
 # Long-lived patterns (over 2 years)
@@ -1780,172 +1954,171 @@ elif top_10_storage_pct > 50:
 else:
     print("• MANAGEABLE: State reasonably distributed across patterns")
 
-# %% Account Distribution by Lifespan Category
-print("\n=== Creating Account Distribution by Lifespan Category ===")
-
-def get_account_lifespan_distribution(account_type):
-    """Get account distribution by lifespan category using SQL queries"""
-    # Define yearly blocks and categorization logic
-    blocks_per_year = 2628700
-    
-    if account_type == "Contract":
-        table_name = "default.contracts"
-    elif account_type == "EOA":
-        table_name = "default.eoa"
-    elif account_type == "ERC20":
-        table_name = "default.erc20_contracts"
-    elif account_type == "ERC721":
-        table_name = "default.erc721_contracts"
-    else:
-        raise ValueError(f"Unknown account type: {account_type}")
-    
-    query = f"""
-    SELECT
-        CASE
-            WHEN lifespan = 0 THEN '00 - Zero Lifespan'
-            WHEN lifespan <= {blocks_per_year} THEN '01 - Up to 1 Year'
-            WHEN lifespan <= {2 * blocks_per_year} THEN '02 - 1 to 2 Years'
-            WHEN lifespan <= {3 * blocks_per_year} THEN '03 - 2 to 3 Years'
-            WHEN lifespan <= {4 * blocks_per_year} THEN '04 - 3 to 4 Years'
-            WHEN lifespan <= {5 * blocks_per_year} THEN '05 - 4 to 5 Years'
-            WHEN lifespan <= {6 * blocks_per_year} THEN '06 - 5 to 6 Years'
-            WHEN lifespan <= {7 * blocks_per_year} THEN '07 - 6 to 7 Years'
-            WHEN lifespan <= {8 * blocks_per_year} THEN '08 - 7 to 8 Years'
-            ELSE '09 - Over 8 Years'
-        END as lifecycle_category,
-        COUNT(*) as count
-    FROM {table_name}
-    GROUP BY lifecycle_category
-    ORDER BY lifecycle_category
-    """
-    
-    result_df = run_query(query)
-    result_df['account_type'] = account_type
-    return result_df
-
-def plot_single_account_lifespan_distribution(account_type):
-    """Plot account distribution by lifespan category for a single account type"""
-    print(f"Processing {account_type}...")
-    
-    try:
-        account_data = get_account_lifespan_distribution(account_type)
-    except Exception as e:
-        print(f"Error processing {account_type}: {e}")
-        return
-    
-    if len(account_data) == 0:
-        print(f"No data available for {account_type}")
-        return
-    
-    # Sort by category for consistent ordering
-    account_data = account_data.sort_values('lifecycle_category')
-    
-    # Create the plot
-    fig, ax = plt.subplots(figsize=(12, 8))
-    
-    colors = plt.cm.Set3(range(10))  # Use colormap for consistent colors across categories
-    
-    # Create horizontal bar chart
-    bars = ax.barh(range(len(account_data)), account_data['count'], 
-                  color=[colors[j % len(colors)] for j in range(len(account_data))])
-    
-    # Set labels
-    ax.set_yticks(range(len(account_data)))
-    ax.set_yticklabels([cat.split(' - ')[1] for cat in account_data['lifecycle_category']], 
-                      fontsize=10)
-    ax.set_xlabel('Number of Accounts', fontsize=12)
-    
-    # Add total count in title
-    total_accounts = account_data['count'].sum()
-    ax.set_title(f'{account_type} Distribution by Lifespan (Total: {total_accounts:,})', 
-                fontsize=14, fontweight='bold')
-    
-    # Add value labels on bars
-    max_width = max(account_data['count'])
-    for bar in bars:
-        width = bar.get_width()
-        # For very large bars, put label inside; for smaller bars, outside
-        if width > max_width * 0.6:  # Large bars - label inside
-            label_x = width * 0.98
-            ha = 'right'
-        else:  # Small bars - label outside
-            label_x = width + max_width * 0.01
-            ha = 'left'
-        
-        ax.text(label_x, bar.get_y() + bar.get_height()/2.,
-               f'{int(width):,}', ha=ha, va='center', fontsize=9, 
-               color='black', fontweight='bold')
-    
-    # Adjust x-axis limits to ensure all labels fit
-    ax.set_xlim(0, max_width * 1.15)
-    
-    plt.tight_layout()
-    plt.show()
-    
-    # Print summary for this account type
-    zero_lifespan = account_data[account_data['lifecycle_category'] == '00 - Zero Lifespan']['count'].sum()
-    old_accounts = account_data[account_data['lifecycle_category'].str.startswith(('07', '08', '09'))]['count'].sum()
-    
-    print(f"\n{account_type} Summary:")
-    print(f"  Total accounts: {total_accounts:,}")
-    print(f"  Zero lifespan: {zero_lifespan:,} ({zero_lifespan/total_accounts*100:.1f}%)")
-    print(f"  6+ years old: {old_accounts:,} ({old_accounts/total_accounts*100:.1f}%)")
-
-def plot_account_lifespan_distribution():
-    """Plot account distribution by lifespan category for different account types"""
-    print("Creating separate plots for each account type...")
-    
-    account_types = ["Contract", "EOA", "ERC20", "ERC721"]
-    
-    for account_type in account_types:
-        plot_single_account_lifespan_distribution(account_type)
-
-# Execute the analysis
-plot_account_lifespan_distribution()
-
 # %% Create Deep State Analysis Visualizations
 print("\n=== Creating Deep State Analysis Charts ===")
 
 def plot_contract_distribution():
-    """Plot contract distribution: Template vs Unique"""
-    fig, ax = plt.subplots(figsize=(10, 8))
+    """Plot contract distribution: Template vs Unique as donut chart"""
+    fig, ax = plt.subplots(figsize=(8, 8))
     
-    pattern_pie_data = pattern_analysis['contract_percentage']
     pattern_counts = pattern_analysis['count']
-    colors = ['#ff9999', '#66b3ff']
+    colors = [STANDARD_COLORS[6], STANDARD_COLORS[4]]
     
-    # Create custom labels with both percentage and count
-    def autopct_func(pct):
-        # Find the corresponding count for this percentage
-        for i, percentage in enumerate(pattern_pie_data.values):
-            if abs(pct - percentage) < 0.1:  # Match with small tolerance
-                count = pattern_counts.iloc[i]
-                return f'{pct:.1f}%\n({count:,})'
-        return f'{pct:.1f}%'
+    # Create donut chart with percentages and values
+    wedges, texts = ax.pie(pattern_counts.values, labels=None, 
+                          colors=colors, autopct=None, startangle=90, wedgeprops=dict(width=0.5, edgecolor='white', linewidth=2))
     
-    ax.pie(pattern_pie_data.values, labels=pattern_pie_data.index, 
-           autopct=autopct_func, colors=colors, startangle=90)
-    ax.set_title('Contract Distribution: Template vs Unique', fontsize=14, fontweight='bold')
+    # Add clean labels with category names and values
+    labels_data = list(zip(wedges, pattern_counts.values, pattern_counts.index))
+    
+    # Template (smaller segment) - position with arrow
+    template_wedge, template_count, template_label = labels_data[0]  # Template is index 0
+    template_percentage = template_count / pattern_counts.values.sum() * 100
+    template_angle = (template_wedge.theta1 + template_wedge.theta2) / 2
+    x = np.cos(np.radians(template_angle))
+    y = np.sin(np.radians(template_angle))
+    
+    # Arrow and label for template
+    ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                arrowprops=dict(arrowstyle='-', color='black', lw=1))
+    label_text = f'$\\bf{{{template_label.replace("_", " ")}}}$\n{int(template_count):,} ({template_percentage:.1f}%)'
+    ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+           bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    # Unique (larger segment) - position with arrow
+    unique_wedge, unique_count, unique_label = labels_data[1]  # Unique is index 1
+    unique_percentage = unique_count / pattern_counts.values.sum() * 100
+    unique_angle = (unique_wedge.theta1 + unique_wedge.theta2) / 2
+    x = np.cos(np.radians(unique_angle))
+    y = np.sin(np.radians(unique_angle))
+    
+    # Arrow and label for unique
+    ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                arrowprops=dict(arrowstyle='-', color='black', lw=1))
+    label_text = f'$\\bf{{{unique_label.replace("_", " ")}}}$\n{int(unique_count):,} ({unique_percentage:.1f}%)'
+    ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+           bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    ax.set_title('Contract Count: Unique vs. Template', fontsize=14, fontweight='bold')
+    ax.set_xlim(-2.5, 2.5)
+    ax.set_ylim(-2, 2)
+    
+    # Add black frame around the chart
+    from matplotlib.patches import Rectangle
+    frame = Rectangle((-2.5, -2), 5, 4, linewidth=1.5, edgecolor='black', facecolor='none')
+    ax.add_patch(frame)
     
     plt.tight_layout()
     plt.show()
 
 def plot_storage_by_pattern_type():
-    """Plot storage usage by pattern type"""
-    fig, ax = plt.subplots(figsize=(10, 8))
+    """Plot storage usage by pattern type as pie chart"""
+    fig, ax = plt.subplots(figsize=(8, 8))
     
     storage_by_type = pattern_analysis['sum_total_storage_slots']
-    bars = ax.bar(storage_by_type.index, storage_by_type.values, 
-                  color=['#ff9999', '#66b3ff'])
-    ax.set_title('Storage Slot Count by Pattern Type', fontsize=14, fontweight='bold')
-    ax.set_ylabel('Total Storage Slots')
-    ax.set_xlabel('Pattern Type')
+    colors = [STANDARD_COLORS[6], STANDARD_COLORS[4]]
     
-    # Add value labels on bars
-    for bar in bars:
-        height = bar.get_height()
-        ax.text(bar.get_x() + bar.get_width()/2., height + height*0.01,
-                f'{int(height):,}', ha='center', va='bottom', fontweight='bold')
+    # Create donut chart with percentages and values
+    wedges, texts = ax.pie(storage_by_type.values, labels=None, 
+                          colors=colors, autopct=None, startangle=90, wedgeprops=dict(width=0.5, edgecolor='white', linewidth=2))
+    
+    # Add clean labels with category names and values
+    labels_data = list(zip(wedges, storage_by_type.values, storage_by_type.index))
+    
+    # Template (smaller segment) - position with arrow
+    template_wedge, template_value, template_label = labels_data[0]  # Template is index 0
+    template_percentage = template_value / storage_by_type.values.sum() * 100
+    template_angle = (template_wedge.theta1 + template_wedge.theta2) / 2
+    x = np.cos(np.radians(template_angle))
+    y = np.sin(np.radians(template_angle))
+    
+    # Arrow and label for template
+    ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                arrowprops=dict(arrowstyle='-', color='black', lw=1))
+    label_text = f'$\\bf{{{template_label.replace("_", " ")}}}$\n{int(template_value):,} ({template_percentage:.1f}%)'
+    ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+           bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    # Unique (larger segment) - position with arrow
+    unique_wedge, unique_value, unique_label = labels_data[1]  # Unique is index 1
+    unique_percentage = unique_value / storage_by_type.values.sum() * 100
+    unique_angle = (unique_wedge.theta1 + unique_wedge.theta2) / 2
+    x = np.cos(np.radians(unique_angle))
+    y = np.sin(np.radians(unique_angle))
+    
+    # Arrow and label for unique
+    ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                arrowprops=dict(arrowstyle='-', color='black', lw=1))
+    label_text = f'$\\bf{{{unique_label.replace("_", " ")}}}$\n{int(unique_value):,} ({unique_percentage:.1f}%)'
+    ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+           bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    ax.set_title('Storage Slot Count: Unique vs. Template', fontsize=14, fontweight='bold')
+    ax.set_xlim(-2.5, 2.5)
+    ax.set_ylim(-2, 2)
+    
+    # Add black frame around the chart
+    from matplotlib.patches import Rectangle
+    frame = Rectangle((-2.5, -2), 5, 4, linewidth=1.5, edgecolor='black', facecolor='none')
+    ax.add_patch(frame)
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_bytecode_count_by_pattern_type():
+    """Plot bytecode count by pattern type as donut chart"""
+    fig, ax = plt.subplots(figsize=(8, 8))
+    
+    # Calculate bytecode counts for Template vs Unique
+    template_bytecode_count = pattern_analysis.loc['Template', 'unique_patterns'] if 'Template' in pattern_analysis.index else 0
+    unique_bytecode_count = pattern_analysis.loc['Unique', 'unique_patterns'] if 'Unique' in pattern_analysis.index else 0
+    
+    bytecode_counts = [template_bytecode_count, unique_bytecode_count]
+    colors = [STANDARD_COLORS[6], STANDARD_COLORS[4]]
+    
+    # Create donut chart with percentages and values
+    wedges, texts = ax.pie(bytecode_counts, labels=None, 
+                          colors=colors, autopct=None, startangle=90, wedgeprops=dict(width=0.5, edgecolor='white', linewidth=2))
+    
+    # Add clean labels with category names and values
+    labels_data = list(zip(wedges, bytecode_counts, ['Template', 'Unique']))
+    
+    # Template (smaller segment) - position with arrow
+    template_wedge, template_count, template_label = labels_data[0]  # Template is index 0
+    template_percentage = template_count / sum(bytecode_counts) * 100
+    template_angle = (template_wedge.theta1 + template_wedge.theta2) / 2
+    x = np.cos(np.radians(template_angle))
+    y = np.sin(np.radians(template_angle))
+    
+    # Arrow and label for template
+    ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                arrowprops=dict(arrowstyle='-', color='black', lw=1))
+    label_text = f'$\\bf{{{template_label.replace("_", " ")}}}$\n{int(template_count):,} ({template_percentage:.1f}%)'
+    ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+           bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    # Unique (larger segment) - position with arrow
+    unique_wedge, unique_count, unique_label = labels_data[1]  # Unique is index 1
+    unique_percentage = unique_count / sum(bytecode_counts) * 100
+    unique_angle = (unique_wedge.theta1 + unique_wedge.theta2) / 2
+    x = np.cos(np.radians(unique_angle))
+    y = np.sin(np.radians(unique_angle))
+    
+    # Arrow and label for unique
+    ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                arrowprops=dict(arrowstyle='-', color='black', lw=1))
+    label_text = f'$\\bf{{{unique_label.replace("_", " ")}}}$\n{int(unique_count):,} ({unique_percentage:.1f}%)'
+    ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+           bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    ax.set_title('Bytecode Count: Unique vs. Template', fontsize=14, fontweight='bold')
+    ax.set_xlim(-2.5, 2.5)
+    ax.set_ylim(-2, 2)
+    
+    # Add black frame around the chart
+    from matplotlib.patches import Rectangle
+    frame = Rectangle((-2.5, -2), 5, 4, linewidth=1.5, edgecolor='black', facecolor='none')
+    ax.add_patch(frame)
     
     plt.tight_layout()
     plt.show()
@@ -1953,129 +2126,7 @@ def plot_storage_by_pattern_type():
 # Execute visualizations
 plot_contract_distribution()
 plot_storage_by_pattern_type()
-
-
-def plot_deployer_concentration(concentration_df):
-    """Plot deployer concentration analysis"""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 8))
-    
-    # Contract concentration
-    bars1 = ax1.bar(concentration_df.index, concentration_df['contract_percentage'], 
-                    color='#627EEA', alpha=0.8)
-    ax1.set_title('Contract Deployment Concentration', fontsize=14, fontweight='bold')
-    ax1.set_ylabel('% of Total Contracts', fontsize=12)
-    ax1.set_xlabel('Deployer Tier', fontsize=12)
-    
-    # Add value labels on bars
-    for i, (tier, row) in enumerate(concentration_df.iterrows()):
-        height = row['contract_percentage']
-        ax1.text(i, height + height*0.01, f'{height:.1f}%', 
-                ha='center', va='bottom', fontweight='bold')
-    
-    # Storage concentration  
-    bars2 = ax2.bar(concentration_df.index, concentration_df['storage_percentage'],
-                    color='#ff6b35', alpha=0.8)
-    ax2.set_title('Storage Concentration by Deployer Tier', fontsize=14, fontweight='bold')
-    ax2.set_ylabel('% of Total Storage', fontsize=12)
-    ax2.set_xlabel('Deployer Tier', fontsize=12)
-    
-    # Add value labels on bars
-    for i, (tier, row) in enumerate(concentration_df.iterrows()):
-        height = row['storage_percentage']
-        ax2.text(i, height + height*0.01, f'{height:.1f}%', 
-                ha='center', va='bottom', fontweight='bold')
-    
-    plt.tight_layout()
-    plt.show()
-
-def plot_deployer_behavior_distribution(behavior_df):
-    """Plot deployer behavior patterns"""
-    fig, ax = plt.subplots(figsize=(14, 10))
-    
-    # Create stacked bars showing deployer count vs total contracts
-    x_pos = range(len(behavior_df))
-    width = 0.35
-    
-    # Deployer counts
-    bars1 = ax.bar([x - width/2 for x in x_pos], behavior_df['deployer_count'], 
-                   width, label='Number of Deployers', color='#627EEA', alpha=0.8)
-    
-    # Contract counts (scaled to be visible)
-    max_deployer_count = behavior_df['deployer_count'].max()
-    max_contract_count = behavior_df['total_contracts'].max()
-    scale_factor = max_deployer_count / max_contract_count
-    
-    bars2 = ax.bar([x + width/2 for x in x_pos], 
-                   behavior_df['total_contracts'] * scale_factor, 
-                   width, label='Total Contracts (scaled)', color='#ff6b35', alpha=0.8)
-    
-    ax.set_xlabel('Deployer Scale', fontsize=12)
-    ax.set_ylabel('Count', fontsize=12)
-    ax.set_title('Deployer Distribution by Scale', fontsize=14, fontweight='bold')
-    ax.set_xticks(x_pos)
-    ax.set_xticklabels([scale.split('.')[1].strip() for scale in behavior_df.index], 
-                       rotation=45, ha='right')
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-    
-    # Add value labels
-    for i, (scale, row) in enumerate(behavior_df.iterrows()):
-        # Deployer count
-        height1 = row['deployer_count']
-        ax.text(i - width/2, height1 + height1*0.01,
-                f'{int(height1):,}', ha='center', va='bottom', fontsize=9, fontweight='bold')
-        
-        # Contract count (actual values)
-        actual_contracts = row['total_contracts']
-        height2 = actual_contracts * scale_factor
-        ax.text(i + width/2, height2 + height2*0.01,
-                f'{actual_contracts:,}', ha='center', va='bottom', fontsize=9, fontweight='bold')
-    
-    plt.tight_layout()
-    plt.show()
-
-def plot_single_vs_multi_comparison(deployer_df):
-    """Plot single-contract vs multi-contract deployer comparison"""
-    fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(16, 12))
-    
-    # 1. Deployer counts
-    bars1 = ax1.bar(deployer_df.index, deployer_df['deployer_count'], 
-                    color=['#627EEA', '#ff6b35'], alpha=0.8)
-    ax1.set_title('Number of Deployers', fontweight='bold')
-    ax1.set_ylabel('Count')
-    for i, (dtype, row) in enumerate(deployer_df.iterrows()):
-        v = row['deployer_count']
-        ax1.text(i, v + v*0.01, f'{v:,}', ha='center', va='bottom', fontweight='bold')
-    
-    # 2. Total contracts
-    bars2 = ax2.bar(deployer_df.index, deployer_df['total_contracts'],
-                    color=['#627EEA', '#ff6b35'], alpha=0.8)
-    ax2.set_title('Total Contracts Deployed', fontweight='bold')
-    ax2.set_ylabel('Contracts')
-    for i, (dtype, row) in enumerate(deployer_df.iterrows()):
-        v = row['total_contracts']
-        ax2.text(i, v + v*0.01, f'{v:,}', ha='center', va='bottom', fontweight='bold')
-    
-    # 3. Average lifespan
-    bars3 = ax3.bar(deployer_df.index, deployer_df['avg_contract_lifespan'],
-                    color=['#627EEA', '#ff6b35'], alpha=0.8)
-    ax3.set_title('Average Contract Lifespan', fontweight='bold')
-    ax3.set_ylabel('Blocks')
-    for i, (dtype, row) in enumerate(deployer_df.iterrows()):
-        v = row['avg_contract_lifespan']
-        ax3.text(i, v + v*0.01, f'{v:,.0f}', ha='center', va='bottom', fontweight='bold')
-    
-    # 4. Success rate
-    bars4 = ax4.bar(deployer_df.index, deployer_df['overall_success_rate'],
-                    color=['#627EEA', '#ff6b35'], alpha=0.8)
-    ax4.set_title('Contract Success Rate (Non-Zero Lifespan)', fontweight='bold')
-    ax4.set_ylabel('Success Rate (%)')
-    for i, (dtype, row) in enumerate(deployer_df.iterrows()):
-        v = row['overall_success_rate']
-        ax4.text(i, v + v*0.01, f'{v:.1f}%', ha='center', va='bottom', fontweight='bold')
-    
-    plt.tight_layout()
-    plt.show()
+plot_bytecode_count_by_pattern_type()
 
 # %% Load deployer data
 print("\n" + "="*60)
@@ -2125,7 +2176,7 @@ deployer_comparison = pd.DataFrame({
     'total_contracts': [single_contract_deployers['count'].sum(), multiple_contract_deployers['count'].sum()],
     'total_storage_slots': [single_contract_deployers['sum_total_storage_slots'].sum(), 
                            multiple_contract_deployers['sum_total_storage_slots'].sum()],
-    'avg_contract_lifespan': [single_contract_deployers['q50_lifespan'].mean(), 
+    'avg_q50_contract_lifespan': [single_contract_deployers['q50_lifespan'].mean(), 
                              multiple_contract_deployers['q50_lifespan'].mean()],
     'avg_storage_per_contract': [single_contract_deployers['slots_per_contract'].mean(),
                                multiple_contract_deployers['slots_per_contract'].mean()],
@@ -2170,47 +2221,109 @@ print(distribution_summary)
 
 # %% Visualization Functions for Deployer Analysis
 def plot_deployer_count_comparison():
-    """Plot deployer count comparison"""
-    deployer_counts = [len(single_contract_deployers), len(multiple_contract_deployers)]
-    deployer_labels = ['Single Contract', 'Multiple Contracts']
-    colors = ['#627EEA', '#ff6b35']
+    """Plot deployer count comparison as donut chart"""
+    fig, ax = plt.subplots(figsize=(8, 8))
     
-    fig, ax = plt.subplots(figsize=(10, 8))
-    bars = ax.bar(deployer_labels, deployer_counts, color=colors, alpha=0.8)
-    ax.set_title('Deployer Count by Type', fontsize=14, fontweight='bold')
-    ax.set_ylabel('Number of Deployers')
+    deployer_counts = [len(multiple_contract_deployers), len(single_contract_deployers)]
+    colors = [STANDARD_COLORS[6], STANDARD_COLORS[4]]
     
-    # Set y-axis limits to accommodate labels
-    max_value = max(deployer_counts)
-    ax.set_ylim(0, max_value * 1.15)
+    # Create donut chart with percentages and values
+    wedges, texts = ax.pie(deployer_counts, labels=None, 
+                          colors=colors, autopct=None, startangle=90, wedgeprops=dict(width=0.5, edgecolor='white', linewidth=2))
     
-    for i, v in enumerate(deployer_counts):
-        percentage = v / sum(deployer_counts) * 100
-        ax.text(i, v + v*0.02, f'{v:,}\n({percentage:.1f}%)', 
-                ha='center', va='bottom', fontweight='bold')
+    # Add clean labels with category names and values
+    labels_data = list(zip(wedges, deployer_counts, ['Multiple', 'Single']))
+    
+    # Multiple (smaller segment) - position with arrow
+    multiple_wedge, multiple_count, multiple_label = labels_data[0]  # Multiple is index 0
+    multiple_percentage = multiple_count / sum(deployer_counts) * 100
+    multiple_angle = (multiple_wedge.theta1 + multiple_wedge.theta2) / 2
+    x = np.cos(np.radians(multiple_angle))
+    y = np.sin(np.radians(multiple_angle))
+    
+    # Arrow and label for multiple
+    ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                arrowprops=dict(arrowstyle='-', color='black', lw=1))
+    label_text = f'$\\bf{{{multiple_label.replace("_", " ")}}}$\n{int(multiple_count):,} ({multiple_percentage:.1f}%)'
+    ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+           bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    # Single (larger segment) - position with arrow
+    single_wedge, single_count, single_label = labels_data[1]  # Single is index 1
+    single_percentage = single_count / sum(deployer_counts) * 100
+    single_angle = (single_wedge.theta1 + single_wedge.theta2) / 2
+    x = np.cos(np.radians(single_angle))
+    y = np.sin(np.radians(single_angle))
+    
+    # Arrow and label for single
+    ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                arrowprops=dict(arrowstyle='-', color='black', lw=1))
+    label_text = f'$\\bf{{{single_label.replace("_", " ")}}}$\n{int(single_count):,} ({single_percentage:.1f}%)'
+    ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+           bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    ax.set_title('Deployer Count: Single vs. Multiple', fontsize=14, fontweight='bold')
+    ax.set_xlim(-2.5, 2.5)
+    ax.set_ylim(-2, 2)
+    
+    # Add black frame around the chart
+    from matplotlib.patches import Rectangle
+    frame = Rectangle((-2.5, -2), 5, 4, linewidth=1.5, edgecolor='black', facecolor='none')
+    ax.add_patch(frame)
     
     plt.tight_layout()
     plt.show()
 
 def plot_contract_count_comparison():
-    """Plot total contracts by deployer type"""
+    """Plot total contracts by deployer type as donut chart"""
+    fig, ax = plt.subplots(figsize=(8, 8))
+    
     contract_counts = [single_contract_deployers['count'].sum(), multiple_contract_deployers['count'].sum()]
-    deployer_labels = ['Single Contract', 'Multiple Contracts']
-    colors = ['#627EEA', '#ff6b35']
+    colors = [STANDARD_COLORS[4], STANDARD_COLORS[6]]
     
-    fig, ax = plt.subplots(figsize=(10, 8))
-    bars = ax.bar(deployer_labels, contract_counts, color=colors, alpha=0.8)
-    ax.set_title('Total Contracts by Deployer Type', fontsize=14, fontweight='bold')
-    ax.set_ylabel('Number of Contracts')
+    # Create donut chart with percentages and values
+    wedges, texts = ax.pie(contract_counts, labels=None, 
+                          colors=colors, autopct=None, startangle=90, wedgeprops=dict(width=0.5, edgecolor='white', linewidth=2))
     
-    # Set y-axis limits to accommodate labels
-    max_value = max(contract_counts)
-    ax.set_ylim(0, max_value * 1.15)
+    # Add clean labels with category names and values
+    labels_data = list(zip(wedges, contract_counts, ['Single', 'Multiple']))
     
-    for i, v in enumerate(contract_counts):
-        percentage = v / sum(contract_counts) * 100
-        ax.text(i, v + v*0.02, f'{v:,}\n({percentage:.1f}%)', 
-                ha='center', va='bottom', fontweight='bold')
+    # Single (smaller segment) - position with arrow
+    single_wedge, single_count, single_label = labels_data[0]  # Single is index 0
+    single_percentage = single_count / sum(contract_counts) * 100
+    single_angle = (single_wedge.theta1 + single_wedge.theta2) / 2
+    x = np.cos(np.radians(single_angle))
+    y = np.sin(np.radians(single_angle))
+    
+    # Arrow and label for single
+    ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                arrowprops=dict(arrowstyle='-', color='black', lw=1))
+    label_text = f'$\\bf{{{single_label.replace("_", " ")}}}$\n{int(single_count):,} ({single_percentage:.1f}%)'
+    ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+           bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    # Multiple (larger segment) - position with arrow
+    multiple_wedge, multiple_count, multiple_label = labels_data[1]  # Multiple is index 1
+    multiple_percentage = multiple_count / sum(contract_counts) * 100
+    multiple_angle = (multiple_wedge.theta1 + multiple_wedge.theta2) / 2
+    x = np.cos(np.radians(multiple_angle))
+    y = np.sin(np.radians(multiple_angle))
+    
+    # Arrow and label for multiple
+    ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                arrowprops=dict(arrowstyle='-', color='black', lw=1))
+    label_text = f'$\\bf{{{multiple_label.replace("_", " ")}}}$\n{int(multiple_count):,} ({multiple_percentage:.1f}%)'
+    ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+           bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    ax.set_title('Total Contracts: Single vs. Multiple', fontsize=14, fontweight='bold')
+    ax.set_xlim(-2.5, 2.5)
+    ax.set_ylim(-2, 2)
+    
+    # Add black frame around the chart
+    from matplotlib.patches import Rectangle
+    frame = Rectangle((-2.5, -2), 5, 4, linewidth=1.5, edgecolor='black', facecolor='none')
+    ax.add_patch(frame)
     
     plt.tight_layout()
     plt.show()
@@ -2220,12 +2333,12 @@ def plot_average_lifespan_comparison():
     avg_lifespans = [single_contract_deployers['q50_lifespan'].mean(), 
                     multiple_contract_deployers['q50_lifespan'].mean()]
     deployer_labels = ['Single Contract', 'Multiple Contracts']
-    colors = ['#627EEA', '#ff6b35']
+    colors = [STANDARD_COLORS[6], STANDARD_COLORS[4]]  # Blue, Orange-red
     
     fig, ax = plt.subplots(figsize=(10, 8))
-    bars = ax.bar(deployer_labels, avg_lifespans, color=colors, alpha=0.8)
-    ax.set_title('Average Contract Lifespan by Deployer Type', fontsize=14, fontweight='bold')
-    ax.set_ylabel('Average Lifespan (blocks)')
+    bars = ax.bar(deployer_labels, avg_lifespans, color=colors)
+    ax.set_title('Average Contract Activity Span by Deployer Type', fontsize=14, fontweight='bold')
+    ax.set_ylabel('Average Activity Span (blocks)')
     
     for i, v in enumerate(avg_lifespans):
         ax.text(i, v + v*0.01, f'{v:,.0f}', ha='center', va='bottom', fontweight='bold')
@@ -2242,7 +2355,7 @@ def plot_multiple_deployer_distribution():
     distribution_labels = distribution_summary.index
     
     bars1 = ax1.bar(range(len(distribution_labels)), distribution_counts, 
-                   color='#ff6b35', alpha=0.8)
+                   color=STANDARD_COLORS[6])
     ax1.set_title('Distribution of Multiple Contract Deployers', fontsize=14, fontweight='bold')
     ax1.set_ylabel('Number of Deployers')
     ax1.set_xlabel('Contract Count Category')
@@ -2257,7 +2370,7 @@ def plot_multiple_deployer_distribution():
     cumulative_percentages = cumulative_counts / cumulative_counts.iloc[-1] * 100
     
     ax2.plot(range(len(distribution_labels)), cumulative_percentages, 
-            marker='o', linewidth=3, markersize=8, color='#627EEA')
+            marker='o', linewidth=3, markersize=8, color=STANDARD_COLORS[4])
     ax2.set_title('Cumulative Distribution of Multiple Contract Deployers', fontsize=14, fontweight='bold')
     ax2.set_ylabel('Cumulative Percentage (%)')
     ax2.set_xlabel('Contract Count Category')
@@ -2279,7 +2392,7 @@ def plot_deployer_success_analysis():
     success_rates = [(single_contract_deployers['q50_lifespan'] > 0).mean() * 100,
                     (multiple_contract_deployers['q50_lifespan'] > 0).mean() * 100]
     deployer_labels = ['Single Contract', 'Multiple Contracts']
-    colors = ['#627EEA', '#ff6b35']
+    colors = [STANDARD_COLORS[6], STANDARD_COLORS[4]]  # Blue, Orange-red
     
     bars1 = ax1.bar(deployer_labels, success_rates, color=colors, alpha=0.8)
     ax1.set_title('Contract Success Rate by Deployer Type', fontsize=14, fontweight='bold')
@@ -2289,14 +2402,14 @@ def plot_deployer_success_analysis():
     for i, v in enumerate(success_rates):
         ax1.text(i, v + 1, f'{v:.1f}%', ha='center', va='bottom', fontweight='bold')
     
-    # 2. Lifespan distribution comparison (log scale)
+    # 2. Activity Span distribution comparison (log scale)
     single_nonzero = single_contract_deployers[single_contract_deployers['q50_lifespan'] > 0]['q50_lifespan']
     multiple_nonzero = multiple_contract_deployers[multiple_contract_deployers['q50_lifespan'] > 0]['q50_lifespan']
     
     ax2.hist([single_nonzero, multiple_nonzero], bins=50, alpha=0.7, 
             label=['Single Contract', 'Multiple Contracts'], color=colors, density=True)
-    ax2.set_title('Contract Lifespan Distribution (Non-Zero Only)', fontsize=14, fontweight='bold')
-    ax2.set_xlabel('Contract Lifespan (blocks)')
+    ax2.set_title('Contract Activity Span Distribution (Non-Zero Only)', fontsize=14, fontweight='bold')
+    ax2.set_xlabel('Contract Activity Span (blocks)')
     ax2.set_ylabel('Density')
     ax2.set_xscale('log')
     ax2.legend()
@@ -2342,7 +2455,7 @@ total_contracts_all = contracts_by_deployer_df['count'].sum()
 deployers_sorted = contracts_by_deployer_df.sort_values('count', ascending=False)
 
 # Calculate concentration for top N deployers
-top_ns = [1, 5, 10, 20, 100]
+top_ns = [1, 5, 10, 20, 100, 500, 1000]
 concentration_results = []
 
 for top_n in top_ns:
@@ -2366,7 +2479,7 @@ def plot_contract_concentration():
     fig, ax = plt.subplots(figsize=(12, 8))
     
     bars = ax.bar(range(len(concentration_df)), concentration_df['percentage'], 
-                  color='#ff6b35', alpha=0.8)
+                  color=STANDARD_COLORS[6], alpha=0.8)
     ax.set_title('Contract Concentration by Top Deployers', fontsize=14, fontweight='bold')
     ax.set_ylabel('Percentage of Total Contracts (%)')
     ax.set_xlabel('Top N Deployers')
@@ -2496,6 +2609,50 @@ print(contract_size_df)
 print("\n=== Creating Contract Size Analysis Plot ===")
 plot_contract_size_stacked_bar(contract_size_df)
 
+# %% Contract Size vs Activity Span Relationship Analysis
+print("\n=== Contract Size vs Activity Span Relationship Analysis ===")
+
+def get_contract_size_lifespan_data():
+    """Get detailed contract size and lifespan data for correlation analysis"""
+    query = """
+    SELECT 
+        address,
+        n_code_bytes,
+        lifespan,
+        CASE 
+            WHEN n_code_bytes <= 1023 THEN 'Tiny (<1KiB)'
+            WHEN n_code_bytes <= 5119 THEN 'Small (1-5KiB)'  
+            WHEN n_code_bytes <= 10239 THEN 'Medium (5-10KiB)'
+            WHEN n_code_bytes <= 20479 THEN 'Large (10-20KiB)'
+            ELSE 'Very Large (20-24KiB)'
+        END as size_category
+    FROM default.contracts
+    """
+    return run_query(query)
+
+# Get detailed size-lifespan data
+size_lifespan_df = get_contract_size_lifespan_data()
+print(f"Analyzing {len(size_lifespan_df):,} contracts with size and lifespan data")
+
+# %%
+
+# Calculate correlation
+correlation = size_lifespan_df['n_code_bytes'].corr(size_lifespan_df['lifespan'])
+print(f"\n📊 Correlation Analysis:")
+print(f"   Correlation coefficient (code_size vs lifespan): {correlation:.6f}")
+
+if abs(correlation) < 0.1:
+    correlation_strength = "Very weak"
+elif abs(correlation) < 0.3:
+    correlation_strength = "Weak" 
+elif abs(correlation) < 0.5:
+    correlation_strength = "Moderate"
+else:
+    correlation_strength = "Strong"
+
+print(f"   Relationship strength: {correlation_strength}")
+print(f"   Direction: {'Positive' if correlation > 0 else 'Negative'}")
+
 # %% ###### 3. STORAGE SLOT LIFESPAN ANALYSIS ######
 print("\n" + "="*50)
 print("3. STORAGE SLOT LIFESPAN ANALYSIS")
@@ -2504,7 +2661,7 @@ print("="*50)
 # Storage statistics
 print("\n=== Storage Slot Statistics ===")
 storage_stats_df = get_storage_stats()
-print("Storage Slot Lifespan Statistics:")
+print("Storage Slot Activity Span Statistics:")
 print(storage_stats_df)
 
 storage_zero_df = get_storage_zero_lifespan_stats()
@@ -2531,14 +2688,14 @@ print("\n=== Creating Storage Usage Pie Chart ===")
 plot_storage_usage_pie_chart(storage_usage_df)
 print_storage_usage_summary(storage_usage_df)
 
-# %% Storage Slot Distribution by Lifespan Analysis
-print("\n=== Storage Slot Distribution by Lifespan Analysis ===")
+# %% Storage Slot Distribution by Activity Span Analysis
+print("\n=== Storage Slot Distribution by Activity Span Analysis ===")
 
 # Query storage slot data grouped by lifespan categories
 storage_slot_lifespan_query = """
 SELECT 
     CASE 
-        WHEN lifespan = 0 THEN 'Zero Lifespan'
+        WHEN lifespan = 0 THEN 'Zero Activity Span'
         WHEN lifespan <= 2628700 THEN ' Up to 1 Year'
         WHEN lifespan <= 5257400 THEN '1 to 2 Years'
         WHEN lifespan <= 7886100 THEN '2 to 3 Years'
@@ -2554,7 +2711,7 @@ FROM default.storage_lifespan
 GROUP BY lifespan_category
 ORDER BY
     CASE
-        WHEN lifespan_category = 'Zero Lifespan' THEN 0
+        WHEN lifespan_category = 'Zero Activity Span' THEN 0
         WHEN lifespan_category = ' Up to 1 Year' THEN 1
         WHEN lifespan_category = '1 to 2 Years' THEN 2
         WHEN lifespan_category = '2 to 3 Years' THEN 3
@@ -2568,7 +2725,7 @@ ORDER BY
 """
 
 storage_slot_distribution = run_query(storage_slot_lifespan_query)
-print("Storage Slot Distribution by Lifespan:")
+print("Storage Slot Distribution by Activity Span:")
 print(storage_slot_distribution)
 
 # Calculate percentages
@@ -2584,10 +2741,10 @@ def plot_storage_slot_lifespan_distribution():
     percentages = storage_slot_distribution['percentage']
     
     # Create horizontal bar chart
-    bars = ax.barh(range(len(categories)), slot_counts, color='#627EEA', alpha=0.8)
-    ax.set_title('Storage Slot Distribution by Lifespan Category', fontsize=16, fontweight='bold', pad=20)
+    bars = ax.barh(range(len(categories)), slot_counts, color=STANDARD_COLORS[4], alpha=0.8)
+    ax.set_title('Storage Slot Distribution by Activity Span Category', fontsize=16, fontweight='bold', pad=20)
     ax.set_xlabel('Number of Storage Slots', fontsize=12)
-    ax.set_ylabel('Lifespan Category', fontsize=12)
+    ax.set_ylabel('Activity Span Category', fontsize=12)
     ax.set_yticks(range(len(categories)))
     ax.set_yticklabels(categories)
     
@@ -2642,7 +2799,7 @@ plot_token_storage_boxplot(combined_tokens_df)
 print_token_storage_statistics(combined_tokens_df)
 
 # %% Create token slot lifespan boxplots
-print("\n=== Creating Token Slot Lifespan Boxplots ===")
+print("\n=== Creating Token Slot Activity Span Boxplots ===")
 
 combined_tokens_q50_filtered = combined_tokens_df.dropna(subset=['q50_slot_lifespan'])
 print(f"Contracts with q50_slot_lifespan data: {len(combined_tokens_q50_filtered):,}")
