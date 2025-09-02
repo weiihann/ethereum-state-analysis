@@ -469,6 +469,7 @@ GROUP BY deployer
         SUM(non_zero_lifespan_slots) as non_zero_lifespan_slots,
         non_zero_lifespan_slots * 100.0 / SUM(total_storage_slots) as non_zero_lifespan_slots_percentage
     FROM default.contracts
+    WHERE factory != deployer
     GROUP BY factory
     """,
     'eoa': """
@@ -2123,10 +2124,138 @@ def plot_bytecode_count_by_pattern_type():
     plt.tight_layout()
     plt.show()
 
+def plot_template_bytecode_cdf():
+    """Plot CDF for template bytecode patterns showing contract count distribution"""
+    fig, ax = plt.subplots(figsize=(12, 8))
+    
+    # Get template patterns (count > 1) and their contract counts
+    template_patterns = contracts_by_code_hash_df[contracts_by_code_hash_df['count'] > 1]['count'].sort_values()
+    n_templates = len(template_patterns)
+    
+    # Calculate cumulative proportions
+    cumulative_proportions = np.arange(1, n_templates + 1) / n_templates
+    
+    # Plot CDF
+    ax.plot(template_patterns, cumulative_proportions, color=STANDARD_COLORS[4], linewidth=2)
+    
+    # Customize the chart
+    ax.set_xlabel('Contract Count (log scale)', fontsize=12)
+    ax.set_ylabel('Cumulative Proportion of Templates', fontsize=12)
+    ax.set_title('Cumulative Distribution of Contracts per Template Bytecode', fontsize=14, fontweight='bold')
+    ax.set_xscale('log')  # Use log scale for x-axis to handle wide range
+    
+    # Set y-axis to show percentages from 0 to 100%
+    ax.set_ylim(0, 1)
+    ax.set_yticks([0, 0.25, 0.5, 0.75, 0.9, 0.95, 1.0])
+    ax.set_yticklabels(['0%', '25%', '50%', '75%', '90%', '95%', '100%'])
+    
+    # Add some key percentile markers with better positioning
+    percentiles = [0.5, 0.9, 0.95, 0.99]
+    label_positions = [0.45, 0.85, 0.88, 0.92]  # Staggered y positions to avoid overlap
+    
+    for i, p in enumerate(percentiles):
+        value = template_patterns.quantile(p)
+        ax.axvline(x=value, color='red', linestyle='--', alpha=0.5)
+        
+        # Position labels at different heights to avoid overlap
+        y_pos = label_positions[i]
+        ax.text(value, y_pos, f'{p*100:.0f}%\n({value:.0f})', 
+               ha='center', va='center', fontsize=9, 
+               bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='red', alpha=0.9))
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_template_bytecode_lorenz_curve():
+    """Plot Lorenz curve showing concentration of contract deployment among template bytecode patterns"""
+    fig, ax = plt.subplots(figsize=(12, 8))
+    
+    # Get template patterns (count > 1) and their contract counts, sorted ascending
+    template_patterns = contracts_by_code_hash_df[contracts_by_code_hash_df['count'] > 1]['count'].sort_values().reset_index(drop=True)
+    n_templates = len(template_patterns)
+    total_contracts = template_patterns.sum()
+    
+    # Calculate cumulative proportions (starting from 0)
+    cumulative_templates = np.concatenate([[0], np.arange(1, n_templates + 1) / n_templates * 100])
+    cumulative_contracts = np.concatenate([[0], template_patterns.cumsum() / total_contracts * 100])
+    
+    # Plot Lorenz curve
+    ax.plot(cumulative_templates, cumulative_contracts, color=STANDARD_COLORS[4], linewidth=3, label='Lorenz Curve')
+    
+    # Plot line of perfect equality (45-degree line)
+    ax.plot([0, 100], [0, 100], color='black', linestyle='--', linewidth=2, alpha=0.7, label='Perfect Equality')
+    
+    # Fill area between curves to show inequality
+    ax.fill_between(cumulative_templates, cumulative_contracts, cumulative_templates, 
+                    alpha=0.3, color=STANDARD_COLORS[4], label='Inequality Area')
+    
+    # Customize the chart
+    ax.set_xlabel('Cumulative % of Template Bytecodes (Ranked by Contract Count)', fontsize=12)
+    ax.set_ylabel('Cumulative % of Contracts Deployed', fontsize=12)
+    ax.set_title('Contract Deployment Concentration Among Template Bytecodes', fontsize=14, fontweight='bold')
+    ax.legend(fontsize=11, loc='upper center')
+    
+    # Set axis limits and ticks
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
+    ax.set_yticks([0, 20, 40, 60, 80, 100])
+    ax.set_xticklabels(['0%', '20%', '40%', '60%', '80%', '100%'])
+    ax.set_yticklabels(['0%', '20%', '40%', '60%', '80%', '100%'])
+    
+    # Calculate Gini coefficient properly
+    # Gini = (Area between line of equality and Lorenz curve) / (Area under line of equality)
+    # Using trapezoidal rule for numerical integration
+    area_under_lorenz = np.trapz(cumulative_contracts, cumulative_templates) / 100  # Normalize
+    area_under_equality = 50  # Triangle area under 45-degree line (0.5 * 100 * 100 / 100)
+    gini_coefficient = (area_under_equality - area_under_lorenz) / area_under_equality
+    
+    # Add Gini coefficient as text
+    ax.text(0.05, 0.85, f'Gini Coefficient: {gini_coefficient:.3f}', 
+           transform=ax.transAxes, fontsize=12, fontweight='bold',
+           bbox=dict(boxstyle='round,pad=0.5', facecolor='white', edgecolor='black', alpha=0.9))
+    
+    # Add interpretation text
+    interpretation = "Gini = 0: Perfect equality\nGini = 1: Maximum inequality\nCurve further from diagonal = more inequality"
+    ax.text(0.05, 0.90, interpretation, transform=ax.transAxes, fontsize=10, color='white',
+           bbox=dict(boxstyle='round,pad=0.3', facecolor=STANDARD_COLORS[0], alpha=0.8))
+    
+    # Add key points with better positioning
+    key_percentages = [50, 99]
+    colors = [STANDARD_COLORS[4], STANDARD_COLORS[4]]
+    
+    for i, p in enumerate(key_percentages):
+        # Find the closest index for this percentile
+        idx = int(p / 100 * n_templates)
+        if idx < len(cumulative_contracts) - 1:  # -1 because we added a 0 at the beginning
+            x_val = cumulative_templates[idx]
+            y_val = cumulative_contracts[idx]
+            
+            ax.plot(x_val, y_val, 'o', color=colors[i], markersize=8, markeredgecolor='black', markeredgewidth=1)
+            
+            # Position annotations to avoid overlap
+            if p <= 80:
+                xytext = (x_val + 10, y_val + 10)
+                ha = 'left'
+            else:
+                xytext = (x_val - 10, y_val + 10)
+                ha = 'right'
+                
+            ax.annotate(f'{p}% of templates\n{y_val:.1f}% of contracts', 
+                       xy=(x_val, y_val), xytext=xytext,
+                       arrowprops=dict(arrowstyle='->', color=colors[i], alpha=0.7),
+                       fontsize=9, ha=ha, va='center',
+                       bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor=colors[i], alpha=0.9))
+    
+    plt.tight_layout()
+    plt.show()
+
 # Execute visualizations
 plot_contract_distribution()
 plot_storage_by_pattern_type()
 plot_bytecode_count_by_pattern_type()
+plot_template_bytecode_cdf()
+plot_template_bytecode_lorenz_curve()
 
 # %% Load deployer data
 print("\n" + "="*60)
@@ -2499,12 +2628,256 @@ def plot_contract_concentration():
     plt.tight_layout()
     plt.show()
 
+def plot_deployer_cdf():
+    """Plot CDF for deployer contract count distribution"""
+    fig, ax = plt.subplots(figsize=(12, 8))
+    
+    # Get contract counts for all deployers
+    contract_counts = contracts_by_deployer_df['count'].sort_values()
+    n_deployers = len(contract_counts)
+    
+    # Calculate cumulative proportions
+    cumulative_proportions = np.arange(1, n_deployers + 1) / n_deployers
+    
+    # Plot CDF
+    ax.plot(contract_counts, cumulative_proportions, color=STANDARD_COLORS[4], linewidth=2)
+    
+    # Customize the chart
+    ax.set_xlabel('Contract Count (log scale)', fontsize=12)
+    ax.set_ylabel('Cumulative Proportion of Deployers', fontsize=12)
+    ax.set_title('Cumulative Distribution of Contracts per Deployer', fontsize=14, fontweight='bold')
+    ax.set_xscale('log')  # Use log scale for x-axis to handle wide range
+    ax.grid(True, alpha=0.3)
+    
+    # Set y-axis to show percentages from 0 to 100%
+    ax.set_ylim(0, 1)
+    ax.set_yticks([0, 0.25, 0.5, 0.75, 0.9, 0.95, 1.0])
+    ax.set_yticklabels(['0%', '25%', '50%', '75%', '90%', '95%', '100%'])
+    
+    # Add some key percentile markers with better positioning
+    percentiles = [0.5, 0.9, 0.95, 0.99]
+    label_positions = [0.45, 0.85, 0.88, 0.92]  # Staggered y positions to avoid overlap
+    
+    for i, p in enumerate(percentiles):
+        value = contract_counts.quantile(p)
+        ax.axvline(x=value, color='red', linestyle='--', alpha=0.5)
+        
+        # Position labels at different heights to avoid overlap
+        y_pos = label_positions[i]
+        ax.text(value, y_pos, f'{p*100:.0f}%\n({value:.0f})', 
+               ha='center', va='center', fontsize=9, 
+               bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='red', alpha=0.9))
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_deployer_lorenz_curve():
+    """Plot Lorenz curve showing concentration of contract deployment among deployers"""
+    fig, ax = plt.subplots(figsize=(12, 8))
+    
+    # Get contract counts for all deployers, sorted ascending
+    contract_counts = contracts_by_deployer_df['count'].sort_values().reset_index(drop=True)
+    n_deployers = len(contract_counts)
+    total_contracts = contract_counts.sum()
+    
+    # Calculate cumulative proportions (starting from 0)
+    cumulative_deployers = np.concatenate([[0], np.arange(1, n_deployers + 1) / n_deployers * 100])
+    cumulative_contracts = np.concatenate([[0], contract_counts.cumsum() / total_contracts * 100])
+    
+    # Plot Lorenz curve
+    ax.plot(cumulative_deployers, cumulative_contracts, color=STANDARD_COLORS[4], linewidth=3, label='Lorenz Curve')
+    
+    # Plot line of perfect equality (45-degree line)
+    ax.plot([0, 100], [0, 100], color='black', linestyle='--', linewidth=2, alpha=0.7, label='Perfect Equality')
+    
+    # Fill area between curves to show inequality
+    ax.fill_between(cumulative_deployers, cumulative_contracts, cumulative_deployers, 
+                    alpha=0.3, color=STANDARD_COLORS[4], label='Inequality Area')
+    
+    # Customize the chart
+    ax.set_xlabel('Cumulative % of Deployers (Ranked by Contract Count)', fontsize=12)
+    ax.set_ylabel('Cumulative % of Contracts Deployed', fontsize=12)
+    ax.set_title('Contract Deployment Concentration Among Deployers', fontsize=14, fontweight='bold')
+    ax.legend(fontsize=11, loc='upper center')
+    
+    # Set axis limits and ticks
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
+    ax.set_yticks([0, 20, 40, 60, 80, 100])
+    ax.set_xticklabels(['0%', '20%', '40%', '60%', '80%', '100%'])
+    ax.set_yticklabels(['0%', '20%', '40%', '60%', '80%', '100%'])
+    
+    # Calculate Gini coefficient properly
+    # Gini = (Area between line of equality and Lorenz curve) / (Area under line of equality)
+    # Using trapezoidal rule for numerical integration
+    area_under_lorenz = np.trapz(cumulative_contracts, cumulative_deployers) / 100  # Normalize
+    area_under_equality = 50  # Triangle area under 45-degree line (0.5 * 100 * 100 / 100)
+    gini_coefficient = (area_under_equality - area_under_lorenz) / area_under_equality
+    
+    # Add Gini coefficient as text
+    ax.text(0.05, 0.85, f'Gini Coefficient: {gini_coefficient:.3f}', 
+           transform=ax.transAxes, fontsize=12, fontweight='bold',
+           bbox=dict(boxstyle='round,pad=0.5', facecolor='white', edgecolor='black', alpha=0.9))
+    
+    # Add interpretation text
+    interpretation = "Gini = 0: Perfect equality\nGini = 1: Maximum inequality\nCurve further from diagonal = more inequality"
+    ax.text(0.05, 0.90, interpretation, transform=ax.transAxes, fontsize=10, color='white',
+           bbox=dict(boxstyle='round,pad=0.3', facecolor=STANDARD_COLORS[0], alpha=0.8))
+    
+    # Add key points with better positioning
+    key_percentages = [50, 99]
+    colors = [STANDARD_COLORS[4], STANDARD_COLORS[4]]
+    
+    for i, p in enumerate(key_percentages):
+        # Find the closest index for this percentile
+        idx = int(p / 100 * n_deployers)
+        if idx < len(cumulative_contracts) - 1:  # -1 because we added a 0 at the beginning
+            x_val = cumulative_deployers[idx]
+            y_val = cumulative_contracts[idx]
+            
+            ax.plot(x_val, y_val, 'o', color=colors[i], markersize=8, markeredgecolor='black', markeredgewidth=1)
+            
+            # Position annotations to avoid overlap
+            if p <= 80:
+                xytext = (x_val + 10, y_val + 10)
+                ha = 'left'
+            else:
+                xytext = (x_val - 10, y_val + 10)
+                ha = 'right'
+                
+            ax.annotate(f'{p}% of deployers\n{y_val:.1f}% of contracts', 
+                       xy=(x_val, y_val), xytext=xytext,
+                       arrowprops=dict(arrowstyle='->', color=colors[i], alpha=0.7),
+                       fontsize=9, ha=ha, va='center',
+                       bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor=colors[i], alpha=0.9))
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_deployer_power_law():
+    """Plot power law distribution for deployer contract counts"""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(20, 8))
+    
+    # Get contract counts for all deployers
+    contract_counts = contracts_by_deployer_df['count'].sort_values(ascending=False)
+    n_deployers = len(contract_counts)
+    
+    # ===== LEFT SUBPLOT: RANK-SIZE PLOT (LOG-LOG) =====
+    # Create rank (1, 2, 3, ..., n)
+    ranks = np.arange(1, n_deployers + 1)
+    
+    # Plot rank vs contract count on log-log scale
+    ax1.loglog(ranks, contract_counts, 'o', markersize=2, alpha=0.6, color=STANDARD_COLORS[4])
+    
+    # Fit power law to the data (for the top portion)
+    # Use top 10% of deployers for fitting to avoid noise from single-contract deployers
+    top_10_percent = int(0.1 * n_deployers)
+    if top_10_percent > 100:  # Ensure we have enough points
+        fit_ranks = ranks[:top_10_percent]
+        fit_counts = contract_counts.iloc[:top_10_percent]
+        
+        # Fit power law: y = a * x^(-alpha)
+        # Taking log: log(y) = log(a) - alpha * log(x)
+        log_ranks = np.log(fit_ranks)
+        log_counts = np.log(fit_counts)
+        
+        # Linear regression on log-log data
+        coeffs = np.polyfit(log_ranks, log_counts, 1)
+        alpha = -coeffs[0]  # Power law exponent
+        log_a = coeffs[1]   # log(scaling constant)
+        
+        # Plot fitted line
+        fit_line = np.exp(log_a) * ranks**(-alpha)
+        ax1.loglog(ranks, fit_line, '--', color=STANDARD_COLORS[6], linewidth=2, 
+                  label=f'Power Law Fit: α = {alpha:.2f}')
+    
+    ax1.set_xlabel('Rank (log scale)', fontsize=12)
+    ax1.set_ylabel('Contract Count (log scale)', fontsize=12)
+    ax1.set_title('Deployer Rank-Size Distribution (Power Law)', fontsize=14, fontweight='bold')
+    ax1.grid(True, alpha=0.3)
+    ax1.legend()
+    
+    # Add annotations for key points
+    ax1.annotate(f'Top deployer: {contract_counts.iloc[0]:,} contracts', 
+                xy=(1, contract_counts.iloc[0]), xytext=(10, contract_counts.iloc[0]/2),
+                arrowprops=dict(arrowstyle='->', color='red', alpha=0.7),
+                fontsize=10, bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='red'))
+    
+    # ===== RIGHT SUBPLOT: FREQUENCY DISTRIBUTION =====
+    # Create histogram of contract counts
+    unique_counts, frequencies = np.unique(contract_counts, return_counts=True)
+    
+    # Plot frequency vs contract count on log-log scale
+    ax2.loglog(unique_counts, frequencies, 'o', markersize=4, alpha=0.7, color=STANDARD_COLORS[2])
+    
+    # Fit power law to frequency distribution (excluding single contracts to reduce noise)
+    fit_mask = unique_counts > 1
+    if np.sum(fit_mask) > 10:  # Ensure we have enough points
+        fit_counts_freq = unique_counts[fit_mask]
+        fit_frequencies = frequencies[fit_mask]
+        
+        log_counts_freq = np.log(fit_counts_freq)
+        log_frequencies = np.log(fit_frequencies)
+        
+        # Linear regression
+        coeffs_freq = np.polyfit(log_counts_freq, log_frequencies, 1)
+        gamma = -coeffs_freq[0]  # Power law exponent for frequency
+        log_b = coeffs_freq[1]   # log(scaling constant)
+        
+        # Plot fitted line
+        fit_line_freq = np.exp(log_b) * unique_counts**(-gamma)
+        ax2.loglog(unique_counts, fit_line_freq, '--', color=STANDARD_COLORS[6], linewidth=2,
+                  label=f'Power Law Fit: γ = {gamma:.2f}')
+    
+    ax2.set_xlabel('Contract Count (log scale)', fontsize=12)
+    ax2.set_ylabel('Number of Deployers (log scale)', fontsize=12)
+    ax2.set_title('Deployer Frequency Distribution (Power Law)', fontsize=14, fontweight='bold')
+    ax2.grid(True, alpha=0.3)
+    ax2.legend()
+    
+    # Add key statistics as text
+    single_deployers = frequencies[unique_counts == 1][0] if 1 in unique_counts else 0
+    total_deployers = len(contract_counts)
+    single_pct = (single_deployers / total_deployers) * 100
+    
+    stats_text = f"Single-contract deployers: {single_deployers:,} ({single_pct:.1f}%)\n"
+    stats_text += f"Max contracts by one deployer: {contract_counts.iloc[0]:,}\n"
+    stats_text += f"Total unique deployers: {total_deployers:,}"
+    
+    ax2.text(0.05, 0.95, stats_text, transform=ax2.transAxes, fontsize=10,
+             verticalalignment='top', bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
+    
+    plt.tight_layout()
+    plt.show()
+    
+    # Print power law analysis
+    if 'alpha' in locals():
+        print(f"\n=== Power Law Analysis ===")
+        print(f"Rank-size exponent (α): {alpha:.3f}")
+        if 'gamma' in locals():
+            print(f"Frequency exponent (γ): {gamma:.3f}")
+        print(f"Theoretical relationship: γ = α + 1")
+        if 'alpha' in locals() and 'gamma' in locals():
+            print(f"Observed relationship: {gamma:.3f} ≈ {alpha + 1:.3f}")
+        
+        # Interpret the power law
+        if alpha < 2:
+            print("→ Heavy-tailed distribution: Extreme inequality")
+        elif alpha < 3:
+            print("→ Scale-free distribution: High inequality")
+        else:
+            print("→ Light-tailed distribution: Moderate inequality")
+
 # %% Execute Deployer Analysis Visualizations
 print("\n=== Creating Deployer Analysis Visualizations ===")
 plot_deployer_count_comparison()
 plot_contract_count_comparison()
 plot_average_lifespan_comparison()
 plot_contract_concentration()
+plot_deployer_cdf()
+plot_deployer_lorenz_curve()
+plot_deployer_power_law()
 
 # %% FACTORY ANALYSIS
 print("\n" + "="*60)
@@ -2516,6 +2889,7 @@ print("\n=== Loading Factory Data ===")
 contracts_by_factory_df = run_query("SELECT * FROM default.contracts_by_factory")
 print(f"Loaded {len(contracts_by_factory_df):,} unique factories")
 
+# %% 
 # Sort by contract count (descending) and add calculated fields
 contracts_by_factory_df = contracts_by_factory_df.sort_values('count', ascending=False).reset_index(drop=True)
 contracts_by_factory_df['slots_per_contract'] = contracts_by_factory_df['sum_total_storage_slots'] / contracts_by_factory_df['count']
@@ -2543,19 +2917,49 @@ multi_contract_factories = contracts_by_factory_df[contracts_by_factory_df['coun
 print(f"Individual factories (1 contract): {len(individual_factories):,} ({len(individual_factories)/total_factories*100:.1f}%)")
 print(f"Multi-contract factories (>1 contract): {len(multi_contract_factories):,} ({len(multi_contract_factories)/total_factories*100:.1f}%)")
 
-# Create comparison summary
+# Get non-factory contracts
+print("\n=== Loading Non-Factory Contract Data ===")
+non_factory_query = """
+SELECT 
+    c.factory,
+    COUNT(*) as contract_count,
+    SUM(total_storage_slots) as sum_total_storage_slots,
+    quantile(0.5)(lifespan) as avg_q50_contract_lifespan,
+    quantile(0.75)(lifespan) as avg_q75_contract_lifespan,
+    quantile(0.90)(lifespan) as avg_q90_contract_lifespan,
+    quantile(0.95)(lifespan) as avg_q95_contract_lifespan,
+    quantile(0.5)(total_storage_slots) as avg_storage_per_contract
+FROM default.contracts as c 
+WHERE factory = deployer
+GROUP BY factory
+"""
+
+non_factory_stats = run_query(non_factory_query)
+print(f"Non-factory contracts: {non_factory_stats['contract_count'].sum():,}")
+
+# Create comparison summary including non-factory contracts
 factory_comparison = pd.DataFrame({
-    'factory_count': [len(individual_factories), len(multi_contract_factories)],
-    'total_contracts': [individual_factories['count'].sum(), multi_contract_factories['count'].sum()],
-    'total_storage_slots': [individual_factories['sum_total_storage_slots'].sum(), 
+    'factory_count': [len(non_factory_stats), len(individual_factories), len(multi_contract_factories)],
+    'total_contracts': [non_factory_stats['contract_count'].sum(), individual_factories['count'].sum(), multi_contract_factories['count'].sum()],
+    'total_storage_slots': [non_factory_stats['sum_total_storage_slots'].sum(), 
+                           individual_factories['sum_total_storage_slots'].sum(), 
                            multi_contract_factories['sum_total_storage_slots'].sum()],
-    'avg_contract_lifespan': [individual_factories['q50_lifespan'].mean(), 
+    'avg_q50_contract_lifespan': [non_factory_stats['avg_q50_contract_lifespan'].mean(),
+                             individual_factories['q50_lifespan'].mean(), 
                              multi_contract_factories['q50_lifespan'].mean()],
-    'avg_storage_per_contract': [individual_factories['slots_per_contract'].mean(),
-                               multi_contract_factories['slots_per_contract'].mean()],
-    'success_rate': [(individual_factories['q50_lifespan'] > 0).mean() * 100,
-                    (multi_contract_factories['q50_lifespan'] > 0).mean() * 100]
-}, index=['Individual Factory', 'Multi-Contract Factory'])
+    'avg_q75_contract_lifespan': [non_factory_stats['avg_q75_contract_lifespan'].mean(),
+                               individual_factories['q75_lifespan'].mean(),
+                               multi_contract_factories['q75_lifespan'].mean()],
+    'avg_q90_contract_lifespan': [non_factory_stats['avg_q90_contract_lifespan'].mean(),
+                               individual_factories['q90_lifespan'].mean(),
+                               multi_contract_factories['q90_lifespan'].mean()],
+    'avg_q95_contract_lifespan': [non_factory_stats['avg_q95_contract_lifespan'].mean(),
+                               individual_factories['q95_lifespan'].mean(),
+                               multi_contract_factories['q95_lifespan'].mean()],
+    'avg_storage_per_contract': [non_factory_stats['avg_storage_per_contract'].mean(),
+                               individual_factories['slots_per_contract'].mean(),
+                               multi_contract_factories['slots_per_contract'].mean()]
+}, index=['Non-Factory', 'Individual', 'Multi'])
 
 print("\n=== Factory Comparison Summary ===")
 print(factory_comparison.round(2))
@@ -2577,22 +2981,286 @@ print(f"\n=== Top 20 Factories Details ===")
 top_20_factories = contracts_by_factory_df.head(20)[['factory', 'count', 'q50_lifespan', 'sum_total_storage_slots', 'slots_per_contract']]
 print(top_20_factories)
 
-# Multi-contract factory distribution
-print(f"\n=== Multi-Contract Factory Distribution ===")
-factory_count_bins = [1, 2, 5, 10, 50, 100, 500, float('inf')]
-factory_count_labels = ['2 contracts', '3-5 contracts', '6-10 contracts', 
-                       '11-50 contracts', '51-100 contracts', '101-500 contracts', '500+ contracts']
+# %% Factory Analysis Visualizations
+def plot_factory_count_distribution():
+    """Plot factory count distribution: Non Factory vs Individual vs Multi as donut chart"""
+    fig, ax = plt.subplots(figsize=(8, 8))
+    
+    # Get factory counts from the factory_comparison dataframe
+    non_factory_count = factory_comparison.loc['Non-Factory', 'factory_count']
+    individual_count = factory_comparison.loc['Individual', 'factory_count']
+    multi_count = factory_comparison.loc['Multi', 'factory_count']
+    
+    factory_counts = [non_factory_count, individual_count, multi_count]
+    colors = [STANDARD_COLORS[6], STANDARD_COLORS[0], STANDARD_COLORS[4]]  # Orange-red, Dark blue-gray, Blue
+    labels = ['Non-Factory', 'Individual', 'Multi']
+    
+    # Create donut chart with percentages and values
+    wedges, texts = ax.pie(factory_counts, labels=None, 
+                          colors=colors, autopct=None, startangle=90, wedgeprops=dict(width=0.5, edgecolor='white', linewidth=2))
+    
+    # Add clean labels with category names and values - with smart positioning
+    labels_data = list(zip(wedges, factory_counts, labels))
+    
+    for i, (wedge, count, label) in enumerate(labels_data):
+        percentage = count / sum(factory_counts) * 100
+        angle = (wedge.theta1 + wedge.theta2) / 2
+        x = np.cos(np.radians(angle))
+        y = np.sin(np.radians(angle))
+        
+        # Smart positioning for small segments to avoid overlap
+        if label == 'Individual':
+            # Position Individual label further out and slightly adjusted
+            label_x = x * 2.0
+            label_y = y * 2.0 + 0.3  # Offset upward
+        elif label == 'Multi':
+            # Position Multi label further out and slightly adjusted
+            label_x = x * 2.0
+            label_y = y * 2.0 - 0.3  # Offset downward
+        else:
+            # Non-Factory (large segment) - normal positioning
+            label_x = x * 1.6
+            label_y = y * 1.6
+        
+        # Arrow and label
+        ax.annotate('', xy=(x*0.7, y*0.7), xytext=(label_x, label_y),
+                    arrowprops=dict(arrowstyle='-', color='black', lw=1))
+        label_text = f'$\\bf{{{label.replace("_", " ")}}}$\n{int(count):,} ({percentage:.1f}%)'
+        ax.text(label_x, label_y, label_text, ha='center', va='center', fontsize=11,
+               bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    ax.set_title('Factory Count: Non-Factory vs. Individual vs. Multi', fontsize=14, fontweight='bold')
+    ax.set_xlim(-2.5, 2.5)
+    ax.set_ylim(-2.5, 2.5)
+    
+    # Add black frame around the chart
+    from matplotlib.patches import Rectangle
+    frame = Rectangle((-2.5, -2.5), 5, 5, linewidth=1.5, edgecolor='black', facecolor='none')
+    ax.add_patch(frame)
+    
+    plt.tight_layout()
+    plt.show()
 
-multi_contract_factories['contract_count_category'] = pd.cut(
-    multi_contract_factories['count'], 
-    bins=factory_count_bins, 
-    labels=factory_count_labels, 
-    right=True, 
-    include_lowest=False
-)
+def plot_factory_contract_distribution():
+    """Plot contract distribution: Non Factory vs Individual vs Multi as donut chart"""
+    fig, ax = plt.subplots(figsize=(8, 8))
+    
+    # Get contract counts from the factory_comparison dataframe
+    non_factory_contracts = factory_comparison.loc['Non-Factory', 'total_contracts']
+    individual_contracts = factory_comparison.loc['Individual', 'total_contracts']
+    multi_contracts = factory_comparison.loc['Multi', 'total_contracts']
+    
+    contract_counts = [non_factory_contracts, individual_contracts, multi_contracts]
+    colors = [STANDARD_COLORS[6], STANDARD_COLORS[0], STANDARD_COLORS[4]]  # Orange-red, Dark blue-gray, Blue
+    labels = ['Non-Factory', 'Individual', 'Multi']
+    
+    # Create donut chart with percentages and values
+    wedges, texts = ax.pie(contract_counts, labels=None, 
+                          colors=colors, autopct=None, startangle=90, wedgeprops=dict(width=0.5, edgecolor='white', linewidth=2))
+    
+    # Add clean labels with category names and values
+    labels_data = list(zip(wedges, contract_counts, labels))
+    
+    for i, (wedge, count, label) in enumerate(labels_data):
+        percentage = count / sum(contract_counts) * 100
+        angle = (wedge.theta1 + wedge.theta2) / 2
+        x = np.cos(np.radians(angle))
+        y = np.sin(np.radians(angle))
+        
+        # Arrow and label
+        ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                    arrowprops=dict(arrowstyle='-', color='black', lw=1))
+        label_text = f'$\\bf{{{label.replace("_", " ")}}}$\n{int(count):,} ({percentage:.1f}%)'
+        ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+               bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    ax.set_title('Contract Count: Non-Factory vs. Individual vs. Multi', fontsize=14, fontweight='bold')
+    ax.set_xlim(-2.5, 2.5)
+    ax.set_ylim(-2, 2)
+    
+    # Add black frame around the chart
+    from matplotlib.patches import Rectangle
+    frame = Rectangle((-2.5, -2), 5, 4, linewidth=1.5, edgecolor='black', facecolor='none')
+    ax.add_patch(frame)
+    
+    plt.tight_layout()
+    plt.show()
 
-factory_distribution_summary = multi_contract_factories['contract_count_category'].value_counts().sort_index()
-print(factory_distribution_summary)
+def plot_multi_factory_distribution_cdf():
+    """Plot multi-contract factory distribution as CDF"""
+    fig, ax = plt.subplots(figsize=(12, 8))
+    
+    # Get the contract counts and sort them
+    contract_counts = multi_contract_factories['count'].sort_values()
+    n_factories = len(contract_counts)
+    
+    # Calculate cumulative proportions
+    cumulative_proportions = np.arange(1, n_factories + 1) / n_factories
+    
+    # Plot CDF
+    ax.plot(contract_counts, cumulative_proportions, color=STANDARD_COLORS[4], linewidth=2)
+    
+    # Customize the chart
+    ax.set_xlabel('Contract Count (log scale)', fontsize=12)
+    ax.set_ylabel('Cumulative Proportion of Factories', fontsize=12)
+    ax.set_title('Cumulative Distribution of Contracts per Factory', fontsize=14, fontweight='bold')
+    ax.set_xscale('log')  # Use log scale for x-axis to handle wide range
+    
+    # Set y-axis to show percentages from 0 to 100%
+    ax.set_ylim(0, 1)
+    ax.set_yticks([0, 0.25, 0.5, 0.75, 0.9, 0.95, 1.0])
+    ax.set_yticklabels(['0%', '25%', '50%', '75%', '90%', '95%', '100%'])
+    
+    # Add some key percentile markers with better positioning
+    percentiles = [0.5, 0.9, 0.95, 0.99]
+    label_positions = [0.45, 0.85, 0.88, 0.92]  # Staggered y positions to avoid overlap
+    
+    for i, p in enumerate(percentiles):
+        value = contract_counts.quantile(p)
+        ax.axvline(x=value, color='red', linestyle='--', alpha=0.5)
+        
+        # Position labels at different heights to avoid overlap
+        y_pos = label_positions[i]
+        ax.text(value, y_pos, f'{p*100:.0f}%\n({value:.0f})', 
+               ha='center', va='center', fontsize=9, 
+               bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='red', alpha=0.9))
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_multi_factory_distribution_inverse_cdf():
+    """Plot inverse CDF for multi-contract factory distribution showing percentile vs contract count"""
+    fig, ax = plt.subplots(figsize=(12, 8))
+    
+    # Get the contract counts and sort them
+    contract_counts = multi_contract_factories['count'].sort_values()
+    n_factories = len(contract_counts)
+    
+    # Calculate percentiles (0 to 100)
+    percentiles = np.arange(1, n_factories + 1) / n_factories * 100
+    
+    # Plot inverse CDF (percentile vs contract count)
+    ax.plot(percentiles, contract_counts, color=STANDARD_COLORS[4], linewidth=2)
+    
+    # Customize the chart
+    ax.set_xlabel('Percentile (%)', fontsize=12)
+    ax.set_ylabel('Contract Count (log scale)', fontsize=12)
+    ax.set_title('Factory Percentiles: Contract Count Distribution', fontsize=14, fontweight='bold')
+    ax.set_yscale('log')  # Use log scale for y-axis to handle wide range
+    
+    # Set x-axis to show key percentiles
+    ax.set_xlim(0, 100)
+    ax.set_xticks([0, 25, 50, 75, 90, 95, 100])
+    ax.set_xticklabels(['0%', '25%', '50%', '75%', '90%', '95%', '100%'])
+    
+    # Add some key percentile markers with values
+    key_percentiles = [50, 90, 95, 99]
+    label_x_positions = [45, 85, 88, 92]  # Staggered x positions to avoid overlap
+    
+    for i, p in enumerate(key_percentiles):
+        value = contract_counts.quantile(p/100)
+        ax.axhline(y=value, color='red', linestyle='--', alpha=0.5)
+        
+        # Position labels at different x positions to avoid overlap
+        x_pos = label_x_positions[i]
+        ax.text(x_pos, value, f'{p}%\n({value:.0f})', 
+               ha='center', va='center', fontsize=9, 
+               bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='red', alpha=0.9))
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_factory_lorenz_curve():
+    """Plot Lorenz curve showing concentration of contract deployment among factories"""
+    fig, ax = plt.subplots(figsize=(12, 8))
+    
+    # Get contract counts for all multi-contract factories, sorted ascending
+    contract_counts = multi_contract_factories['count'].sort_values().reset_index(drop=True)
+    n_factories = len(contract_counts)
+    total_contracts = contract_counts.sum()
+    
+    # Calculate cumulative proportions (starting from 0)
+    cumulative_factories = np.concatenate([[0], np.arange(1, n_factories + 1) / n_factories * 100])
+    cumulative_contracts = np.concatenate([[0], contract_counts.cumsum() / total_contracts * 100])
+    
+    # Plot Lorenz curve
+    ax.plot(cumulative_factories, cumulative_contracts, color=STANDARD_COLORS[4], linewidth=3, label='Lorenz Curve')
+    
+    # Plot line of perfect equality (45-degree line)
+    ax.plot([0, 100], [0, 100], color='black', linestyle='--', linewidth=2, alpha=0.7, label='Perfect Equality')
+    
+    # Fill area between curves to show inequality
+    ax.fill_between(cumulative_factories, cumulative_contracts, cumulative_factories, 
+                    alpha=0.3, color=STANDARD_COLORS[4], label='Inequality Area')
+    
+    # Customize the chart
+    ax.set_xlabel('Cumulative % of Factories (Ranked by Contract Count)', fontsize=12)
+    ax.set_ylabel('Cumulative % of Contracts Deployed', fontsize=12)
+    ax.set_title('Contract Deployment Concentration Among Factories', fontsize=14, fontweight='bold')
+    ax.legend(fontsize=11, loc='upper center')
+    
+    # Set axis limits and ticks
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
+    ax.set_yticks([0, 20, 40, 60, 80, 100])
+    ax.set_xticklabels(['0%', '20%', '40%', '60%', '80%', '100%'])
+    ax.set_yticklabels(['0%', '20%', '40%', '60%', '80%', '100%'])
+    
+    # Calculate Gini coefficient properly
+    # Gini = (Area between line of equality and Lorenz curve) / (Area under line of equality)
+    # Using trapezoidal rule for numerical integration
+    area_under_lorenz = np.trapz(cumulative_contracts, cumulative_factories) / 100  # Normalize
+    area_under_equality = 50  # Triangle area under 45-degree line (0.5 * 100 * 100 / 100)
+    gini_coefficient = (area_under_equality - area_under_lorenz) / area_under_equality
+    
+    # Add Gini coefficient as text
+    ax.text(0.05, 0.85, f'Gini Coefficient: {gini_coefficient:.3f}', 
+           transform=ax.transAxes, fontsize=12, fontweight='bold',
+           bbox=dict(boxstyle='round,pad=0.5', facecolor='white', edgecolor='black', alpha=0.9))
+    
+    # Add interpretation text
+    interpretation = "Gini = 0: Perfect equality\nGini = 1: Maximum inequality\nCurve further from diagonal = more inequality"
+    ax.text(0.05, 0.90, interpretation, transform=ax.transAxes, fontsize=10, color='white',
+           bbox=dict(boxstyle='round,pad=0.3', facecolor=STANDARD_COLORS[0], alpha=0.8))
+    
+    # Add key points with better positioning
+    key_percentages = [50, 95]
+    colors = [STANDARD_COLORS[0], STANDARD_COLORS[0]]
+    
+    for i, p in enumerate(key_percentages):
+        # Find the closest index for this percentile
+        idx = int(p / 100 * n_factories)
+        if idx < len(cumulative_contracts) - 1:  # -1 because we added a 0 at the beginning
+            x_val = cumulative_factories[idx]
+            y_val = cumulative_contracts[idx]
+            
+            ax.plot(x_val, y_val, 'o', color=colors[i], markersize=8, markeredgecolor='black', markeredgewidth=1)
+            
+            # Position annotations to avoid overlap
+            if p <= 80:
+                xytext = (x_val + 10, y_val + 10)
+                ha = 'left'
+            else:
+                xytext = (x_val - 10, y_val + 10)
+                ha = 'right'
+                
+            ax.annotate(f'{p}% of factories\n{y_val:.1f}% of contracts', 
+                       xy=(x_val, y_val), xytext=xytext,
+                       arrowprops=dict(arrowstyle='->', color=colors[i], alpha=0.7),
+                       fontsize=9, ha=ha, va='center',
+                       bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor=colors[i], alpha=0.9))
+    
+    plt.tight_layout()
+    plt.show()
+
+# Execute factory visualizations
+print("\n=== Creating Factory Analysis Visualizations ===")
+plot_factory_count_distribution()
+plot_factory_contract_distribution()
+plot_multi_factory_distribution_cdf()
+plot_multi_factory_distribution_inverse_cdf()
+plot_factory_lorenz_curve()
 
 # %% ###### 2. CONTRACT SIZE ANALYSIS ######
 print("\n" + "="*50)
