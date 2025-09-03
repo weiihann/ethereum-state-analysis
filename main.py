@@ -1237,20 +1237,19 @@ def plot_contract_size_stacked_bar(size_df):
     
     # Create the stacked bars
     bars_zero = ax.bar(x_pos, zero_counts, width, 
-                       label='Zero Activity Span Contracts', color=STANDARD_COLORS[6], alpha=0.8)  # Orange-red
+                       label='Zero Activity Span Contracts', color=STANDARD_COLORS[6])  # Orange-red
     bars_non_zero = ax.bar(x_pos, non_zero_counts, width, 
                            bottom=zero_counts, label='Non-Zero Activity Span Contracts', 
-                           color=STANDARD_COLORS[4], alpha=0.8)  # Blue
+                           color=STANDARD_COLORS[4])  # Blue
     
     # Customize the chart
     ax.set_xlabel('Contract Size Category', fontsize=14)
     ax.set_ylabel('Contract Count', fontsize=14)
-    ax.set_title('Zero vs Non-Zero Activity Span Contracts by Size Category', 
+    ax.set_title('Contract Count by Size Category', 
                  fontsize=16, fontweight='bold', pad=20)
     ax.set_xticks(x_pos)
     ax.set_xticklabels(categories, rotation=45, ha='right', fontsize=12)
     ax.tick_params(axis='y', labelsize=12)
-    ax.grid(True, alpha=0.3, axis='y')
     
     # Add percentage labels inside zero lifespan bars (if bar is large enough)
     max_total = max(total_counts)
@@ -3273,53 +3272,97 @@ contract_size_df = get_contract_size_analysis()
 print("Contract Size Category Analysis Results:")
 print(contract_size_df)
 
-# %% Plot contract size analysis
+# %% ====== LIFESPAN DISTRIBUTION VISUALIZATIONS ======
+print("\n" + "="*50)
+print("LIFESPAN DISTRIBUTION BY SIZE CATEGORY")
+print("="*50)
+
 print("\n=== Creating Contract Size Analysis Plot ===")
 plot_contract_size_stacked_bar(contract_size_df)
 
-# %% Contract Size vs Activity Span Relationship Analysis
-print("\n=== Contract Size vs Activity Span Relationship Analysis ===")
+# Define the ordered categories
+size_categories_ordered = ['Tiny (<1KiB)', 'Small (1-5KiB)', 'Medium (5-10KiB)', 'Large (10-20KiB)', 'Very Large (20-24KiB)']
 
-def get_contract_size_lifespan_data():
-    """Get detailed contract size and lifespan data for correlation analysis"""
-    query = """
-    SELECT 
-        address,
-        n_code_bytes,
-        lifespan,
-        CASE 
-            WHEN n_code_bytes <= 1023 THEN 'Tiny (<1KiB)'
-            WHEN n_code_bytes <= 5119 THEN 'Small (1-5KiB)'  
-            WHEN n_code_bytes <= 10239 THEN 'Medium (5-10KiB)'
-            WHEN n_code_bytes <= 20479 THEN 'Large (10-20KiB)'
-            ELSE 'Very Large (20-24KiB)'
-        END as size_category
-    FROM default.contracts
-    """
-    return run_query(query)
+# Prepare data for non-zero lifespans only for better visualization
+non_zero_data = size_lifespan_df[size_lifespan_df['lifespan'] > 0].copy()
+print(f"\nAnalyzing {len(non_zero_data):,} contracts with non-zero lifespans")
 
-# Get detailed size-lifespan data
-size_lifespan_df = get_contract_size_lifespan_data()
-print(f"Analyzing {len(size_lifespan_df):,} contracts with size and lifespan data")
+# 1. Box Plot with outliers removed for clarity
+fig = plt.figure(figsize=(14, 8))
+ax = fig.add_subplot(111)
 
-# %%
+# Prepare data for box plot
+box_data = []
+labels = []
+for category in size_categories_ordered:
+    category_data = non_zero_data[non_zero_data['size_category'] == category]['lifespan']
+    if len(category_data) > 0:
+        box_data.append(category_data.values)
+        labels.append(f"{category}\n(n={len(category_data):,})")
 
-# Calculate correlation
-correlation = size_lifespan_df['n_code_bytes'].corr(size_lifespan_df['lifespan'])
-print(f"\n📊 Correlation Analysis:")
-print(f"   Correlation coefficient (code_size vs lifespan): {correlation:.6f}")
+bp = ax.boxplot(box_data, labels=labels, patch_artist=True, showfliers=False)
 
-if abs(correlation) < 0.1:
-    correlation_strength = "Very weak"
-elif abs(correlation) < 0.3:
-    correlation_strength = "Weak" 
-elif abs(correlation) < 0.5:
-    correlation_strength = "Moderate"
-else:
-    correlation_strength = "Strong"
+# Color the boxes using standard colors
+for i, patch in enumerate(bp['boxes']):
+    patch.set_facecolor(STANDARD_COLORS[i+1 % len(STANDARD_COLORS)])
 
-print(f"   Relationship strength: {correlation_strength}")
-print(f"   Direction: {'Positive' if correlation > 0 else 'Negative'}")
+# Set median line color to black
+for median in bp['medians']:
+    median.set_color('black')
+    median.set_linewidth(2)
+
+ax.set_ylabel('Activity Span (blocks – log scale)', fontsize=12)
+ax.set_xlabel('Contract Size Category', fontsize=12)
+ax.set_title('Contract Non-Zero Activity Span Distribution by Size Category', fontsize=14, fontweight='bold')
+ax.set_yscale('log')
+plt.xticks(rotation=0)
+plt.tight_layout()
+plt.show()
+
+print("\n📊 Box Plot Analysis:")
+print("   - Shows median, quartiles, and range for non-zero lifespans")
+print("   - Y-axis is log scale to handle wide range of values")
+print("   - Outliers hidden for clarity")
+
+# Percentile Analysis Table
+print("\n" + "="*60)
+print("ACTIVITY SPAN PERCENTILES BY SIZE CATEGORY (NON-ZERO ONLY)")
+print("="*60)
+
+# Calculate percentiles for each category
+percentiles = [10, 25, 50, 75, 90, 95, 99]
+percentile_data = []
+
+# Calculate total count for percentage calculations
+total_non_zero_contracts = len(non_zero_data)
+
+for category in size_categories_ordered:
+    category_data = non_zero_data[non_zero_data['size_category'] == category]['lifespan']
+    if len(category_data) > 0:
+        percentile_values = [category_data.quantile(p/100) for p in percentiles]
+        category_percentage = (len(category_data) / total_non_zero_contracts) * 100
+        
+        row_data = {
+            'Category': category,
+            'Count': len(category_data),
+            'Percentage': f"{category_percentage:.1f}%",
+            'P10': f"{int(percentile_values[0]):,}",
+            'P25': f"{int(percentile_values[1]):,}",
+            'P50': f"{int(percentile_values[2]):,}",
+            'P75': f"{int(percentile_values[3]):,}",
+            'P90': f"{int(percentile_values[4]):,}",
+            'P95': f"{int(percentile_values[5]):,}",
+            'P99': f"{int(percentile_values[6]):,}"
+        }
+        percentile_data.append(row_data)
+
+percentile_df = pd.DataFrame(percentile_data)
+print("\n" + percentile_df.to_string(index=False))
+
+print(f"\n📋 Percentile Analysis:")
+print(f"   - P50 (Median) shows typical activity span for each size category")
+print(f"   - P90-P99 show long-lived contracts in each category")
+print(f"   - Higher percentiles indicate presence of very persistent contracts")
 
 # %% ###### 3. STORAGE SLOT LIFESPAN ANALYSIS ######
 print("\n" + "="*50)
