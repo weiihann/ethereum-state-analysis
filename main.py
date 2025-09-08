@@ -1271,45 +1271,47 @@ def plot_contract_size_stacked_bar(size_df):
     plt.tight_layout()
     plt.show()
 
-def plot_storage_usage_pie_chart(storage_usage_df):
-    """Create pie chart showing contracts with vs without storage slots"""
-    plt.figure(figsize=(10, 8))
+def plot_storage_usage_donut_chart(storage_usage_df):
+    """Create donut chart showing contracts with vs without storage slots"""
+    fig, ax = plt.subplots(figsize=(8, 8))
     
-    # Data for pie chart
-    labels = ['With storage slot', 'Without storage slot']
-    sizes = [
-        storage_usage_df['contracts_with_storage_slots'].values[0],
-        storage_usage_df['contracts_without_storage_slots'].values[0]
-    ]
+    # Data for donut chart
+    with_storage = storage_usage_df['contracts_with_storage_slots'].values[0]
+    without_storage = storage_usage_df['contracts_without_storage_slots'].values[0]
+    
+    storage_counts = [with_storage, without_storage]
     colors = [STANDARD_COLORS[4], STANDARD_COLORS[6]]  # Blue, Orange-red
+    labels = ['Stateful', 'Stateless']
     
-    # Create pie chart with custom autopct function to show both percentage and count
-    def autopct_format(pct):
-        absolute = int(pct/100.*sum(sizes))
-        return f'{pct:.1f}%\n({absolute:,})'
+    # Create donut chart with percentages and values
+    wedges, texts = ax.pie(storage_counts, labels=None, 
+                          colors=colors, autopct=None, startangle=90, wedgeprops=dict(width=0.5, edgecolor='white', linewidth=2))
     
-    wedges, texts, autotexts = plt.pie(sizes, labels=labels, colors=colors, autopct=autopct_format,
-                                       startangle=90)
+    # Add clean labels with category names and values
+    labels_data = list(zip(wedges, storage_counts, labels))
     
-    # Customize the text
-    for autotext in autotexts:
-        autotext.set_color('white')
-        autotext.set_fontweight('bold')
-        autotext.set_fontsize(12)
+    for i, (wedge, count, label) in enumerate(labels_data):
+        percentage = count / sum(storage_counts) * 100
+        angle = (wedge.theta1 + wedge.theta2) / 2
+        x = np.cos(np.radians(angle))
+        y = np.sin(np.radians(angle))
+        
+        # Arrow and label
+        ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                    arrowprops=dict(arrowstyle='-', color='black', lw=1))
+        label_text = f'$\\bf{{{label.replace("_", " ")}}}$\n{int(count):,} ({percentage:.1f}%)'
+        ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+               bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
     
-    for text in texts:
-        text.set_fontsize(12)
-        text.set_fontweight('bold')
+    ax.set_title('Contract Distribution by Slots Usage', fontsize=14, fontweight='bold')
+    ax.set_xlim(-2.5, 2.5)
+    ax.set_ylim(-2, 2)
     
-    plt.title('Distribution of Contracts by Storage Usage', 
-              fontsize=16, fontweight='bold', pad=20)
+    # Add black frame around the chart
+    from matplotlib.patches import Rectangle
+    frame = Rectangle((-2.5, -2), 5, 4, linewidth=1.5, edgecolor='black', facecolor='none')
+    ax.add_patch(frame)
     
-    # Add total count as subtitle
-    total_contracts = storage_usage_df['count'].values[0]
-    plt.figtext(0.5, 0.02, f'Total Contracts: {total_contracts:,}', 
-                ha='center', fontsize=12, style='italic')
-    
-    plt.axis('equal')  # Equal aspect ratio ensures that pie is drawn as a circle
     plt.tight_layout()
     plt.show()
 
@@ -2456,24 +2458,6 @@ def plot_contract_count_comparison():
     plt.tight_layout()
     plt.show()
 
-def plot_average_lifespan_comparison():
-    """Plot average median contract lifespan by deployer type"""
-    avg_lifespans = [single_contract_deployers['q50_lifespan'].mean(), 
-                    multiple_contract_deployers['q50_lifespan'].mean()]
-    deployer_labels = ['Single Contract', 'Multiple Contracts']
-    colors = [STANDARD_COLORS[6], STANDARD_COLORS[4]]  # Blue, Orange-red
-    
-    fig, ax = plt.subplots(figsize=(10, 8))
-    bars = ax.bar(deployer_labels, avg_lifespans, color=colors)
-    ax.set_title('Average Contract Activity Span by Deployer Type', fontsize=14, fontweight='bold')
-    ax.set_ylabel('Average Activity Span (blocks)')
-    
-    for i, v in enumerate(avg_lifespans):
-        ax.text(i, v + v*0.01, f'{v:,.0f}', ha='center', va='bottom', fontweight='bold')
-    
-    plt.tight_layout()
-    plt.show()
-
 def plot_multiple_deployer_distribution():
     """Plot distribution of multiple contract deployers by contract count"""
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 8))
@@ -2872,7 +2856,6 @@ def plot_deployer_power_law():
 print("\n=== Creating Deployer Analysis Visualizations ===")
 plot_deployer_count_comparison()
 plot_contract_count_comparison()
-plot_average_lifespan_comparison()
 plot_contract_concentration()
 plot_deployer_cdf()
 plot_deployer_lorenz_curve()
@@ -3364,6 +3347,476 @@ print(f"   - P50 (Median) shows typical activity span for each size category")
 print(f"   - P90-P99 show long-lived contracts in each category")
 print(f"   - Higher percentiles indicate presence of very persistent contracts")
 
+# %% Contract storage usage analysis
+print("\n=== Contract Storage Usage Analysis ===")
+storage_usage_df = get_contracts_storage_usage()
+print(f"Contracts with storage slots: {storage_usage_df['contracts_with_storage_slots'].values[0]:,}")
+print(f"Contracts without storage slots: {storage_usage_df['contracts_without_storage_slots'].values[0]:,}")
+
+total_contracts_storage = storage_usage_df['count'].values[0]
+with_storage = storage_usage_df['contracts_with_storage_slots'].values[0]
+without_storage = storage_usage_df['contracts_without_storage_slots'].values[0]
+
+print(f"Percentage with storage: {with_storage/total_contracts_storage*100:.2f}%")
+print(f"Percentage without storage: {without_storage/total_contracts_storage*100:.2f}%")
+
+# %% Storage Usage Analysis (Similar to Deployer/Factory Analysis)
+print("\n" + "="*60)
+print("STORAGE USAGE PATTERN ANALYSIS")
+print("="*60)
+
+# Categorize contracts by storage usage
+print("\n=== Storage Usage Categorization ===")
+contracts_with_storage = run_query("SELECT * FROM default.contracts WHERE total_storage_slots > 0")
+contracts_without_storage = run_query("SELECT * FROM default.contracts WHERE total_storage_slots = 0 OR total_storage_slots IS NULL")
+
+print(f"Contracts with storage slots: {len(contracts_with_storage):,}")
+print(f"Contracts without storage slots: {len(contracts_without_storage):,}")
+print(f"Total contracts: {len(contracts_with_storage) + len(contracts_without_storage):,}")
+
+# %% Create comparison summary
+storage_comparison = pd.DataFrame({
+    'category_count': [1, 1],  # Just counting categories, not individual entities
+    'total_contracts': [len(contracts_with_storage), len(contracts_without_storage)],
+    'avg_q50_contract_lifespan': [
+        contracts_with_storage['lifespan'].median() if len(contracts_with_storage) > 0 else 0,
+        contracts_without_storage['lifespan'].median() if len(contracts_without_storage) > 0 else 0
+    ],
+    'avg_q75_contract_lifespan': [
+        contracts_with_storage['lifespan'].quantile(0.75) if len(contracts_with_storage) > 0 else 0,
+        contracts_without_storage['lifespan'].quantile(0.75) if len(contracts_without_storage) > 0 else 0
+    ],
+    'avg_q90_contract_lifespan': [
+        contracts_with_storage['lifespan'].quantile(0.90) if len(contracts_with_storage) > 0 else 0,
+        contracts_without_storage['lifespan'].quantile(0.90) if len(contracts_without_storage) > 0 else 0
+    ],
+    'avg_q95_contract_lifespan': [
+        contracts_with_storage['lifespan'].quantile(0.95) if len(contracts_with_storage) > 0 else 0,
+        contracts_without_storage['lifespan'].quantile(0.95) if len(contracts_without_storage) > 0 else 0
+    ],
+    'avg_q99_contract_lifespan': [
+        contracts_with_storage['lifespan'].quantile(0.99) if len(contracts_with_storage) > 0 else 0,
+        contracts_without_storage['lifespan'].quantile(0.99) if len(contracts_without_storage) > 0 else 0
+    ],
+    'zero_lifespan_count': [
+        len(contracts_with_storage[contracts_with_storage['lifespan'] == 0]) if len(contracts_with_storage) > 0 else 0,
+        len(contracts_without_storage[contracts_without_storage['lifespan'] == 0]) if len(contracts_without_storage) > 0 else 0
+    ],
+    'zero_lifespan_percentage': [
+        (len(contracts_with_storage[contracts_with_storage['lifespan'] == 0]) / len(contracts_with_storage) * 100) if len(contracts_with_storage) > 0 else 0,
+        (len(contracts_without_storage[contracts_without_storage['lifespan'] == 0]) / len(contracts_without_storage) * 100) if len(contracts_without_storage) > 0 else 0
+    ],
+    'avg_code_size': [
+        contracts_with_storage['n_code_bytes'].mean() if len(contracts_with_storage) > 0 else 0,
+        contracts_without_storage['n_code_bytes'].mean() if len(contracts_without_storage) > 0 else 0
+    ]
+}, index=['Stateful', 'Stateless'])
+
+print("\n=== Storage Usage Comparison Summary ===")
+print(storage_comparison.round(2))
+
+# Storage distribution analysis
+print(f"\n=== Storage Distribution Analysis ===")
+if len(contracts_with_storage) > 0:
+    print("Contracts WITH Storage Slots:")
+    print(f"  Average storage slots per contract: {contracts_with_storage['total_storage_slots'].mean():.1f}")
+    print(f"  Median storage slots per contract: {contracts_with_storage['total_storage_slots'].median():.0f}")
+    print(f"  Max storage slots by single contract: {contracts_with_storage['total_storage_slots'].max():,}")
+    print(f"  Total storage slots: {contracts_with_storage['total_storage_slots'].sum():,}")
+
+# Contract size distribution by storage usage
+print(f"\n=== Contract Size Distribution by Storage Usage ===")
+if len(contracts_with_storage) > 0:
+    with_storage_size_dist = contracts_with_storage.groupby('size_category').size() if 'size_category' in contracts_with_storage.columns else None
+    if with_storage_size_dist is not None:
+        print("Contracts WITH Storage - Size Distribution:")
+        for category, count in with_storage_size_dist.items():
+            print(f"  {category}: {count:,} ({count/len(contracts_with_storage)*100:.1f}%)")
+
+if len(contracts_without_storage) > 0:
+    without_storage_size_dist = contracts_without_storage.groupby('size_category').size() if 'size_category' in contracts_without_storage.columns else None
+    if without_storage_size_dist is not None:
+        print("\nContracts WITHOUT Storage - Size Distribution:")
+        for category, count in without_storage_size_dist.items():
+            print(f"  {category}: {count:,} ({count/len(contracts_without_storage)*100:.1f}%)")
+
+# %% Storage Usage Visualizations
+def plot_storage_usage_comparison():
+    """Plot storage usage comparison as donut chart"""
+    fig, ax = plt.subplots(figsize=(8, 8))
+    
+    storage_counts = [len(contracts_with_storage), len(contracts_without_storage)]
+    colors = [STANDARD_COLORS[4], STANDARD_COLORS[6]]  # Blue, Orange-red
+    labels = ['Stateful', 'Stateless']
+    
+    # Create donut chart with percentages and values
+    wedges, texts = ax.pie(storage_counts, labels=None, 
+                          colors=colors, autopct=None, startangle=90, wedgeprops=dict(width=0.5, edgecolor='white', linewidth=2))
+    
+    # Add clean labels with category names and values
+    labels_data = list(zip(wedges, storage_counts, labels))
+    
+    for i, (wedge, count, label) in enumerate(labels_data):
+        percentage = count / sum(storage_counts) * 100
+        angle = (wedge.theta1 + wedge.theta2) / 2
+        x = np.cos(np.radians(angle))
+        y = np.sin(np.radians(angle))
+        
+        # Arrow and label
+        ax.annotate('', xy=(x*0.7, y*0.7), xytext=(x*1.3, y*1.3),
+                    arrowprops=dict(arrowstyle='-', color='black', lw=1))
+        label_text = f'$\\bf{{{label.replace("_", " ")}}}$\n{int(count):,} ({percentage:.1f}%)'
+        ax.text(x*1.6, y*1.6, label_text, ha='center', va='center', fontsize=11,
+               bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='none'))
+    
+    ax.set_title('Contract Count: Stateful vs. Stateless', fontsize=14, fontweight='bold')
+    ax.set_xlim(-2.5, 2.5)
+    ax.set_ylim(-2, 2)
+    
+    # Add black frame around the chart
+    from matplotlib.patches import Rectangle
+    frame = Rectangle((-2.5, -2), 5, 4, linewidth=1.5, edgecolor='black', facecolor='none')
+    ax.add_patch(frame)
+    
+    plt.tight_layout()
+    plt.show()
+
+def plot_storage_usage_boxplot():
+    """Plot box plot for storage usage showing activity span distribution (non-zero only)"""
+    fig, ax = plt.subplots(figsize=(12, 8))
+    
+    # Get activity span data for both categories (non-zero only)
+    with_storage_lifespans = contracts_with_storage[contracts_with_storage['lifespan'] > 0]['lifespan']
+    without_storage_lifespans = contracts_without_storage[contracts_without_storage['lifespan'] > 0]['lifespan']
+    
+    # Prepare data for box plot
+    box_data = []
+    labels = []
+    
+    if len(with_storage_lifespans) > 0:
+        box_data.append(with_storage_lifespans.values)
+        labels.append(f'Stateful\n(n={len(with_storage_lifespans):,})')
+    
+    if len(without_storage_lifespans) > 0:
+        box_data.append(without_storage_lifespans.values)
+        labels.append(f'Stateless\n(n={len(without_storage_lifespans):,})')
+    
+    # Create box plot
+    bp = ax.boxplot(box_data, labels=labels, patch_artist=True, showfliers=False)
+    
+    # Color the boxes using standard colors
+    colors = [STANDARD_COLORS[4], STANDARD_COLORS[6]]  # Blue, Orange-red
+    for i, patch in enumerate(bp['boxes']):
+        if i < len(colors):
+            patch.set_facecolor(colors[i])
+            patch.set_alpha(0.7)
+    
+    # Set median line color to black
+    for median in bp['medians']:
+        median.set_color('black')
+        median.set_linewidth(2)
+    
+    # Customize other box plot elements
+    for element in ['whiskers', 'fliers', 'caps']:
+        plt.setp(bp[element], color=STANDARD_COLORS[0])  # Dark blue-gray
+    
+    ax.set_ylabel('Activity Span (blocks, log scale)', fontsize=12)
+    ax.set_xlabel('Storage Usage Category', fontsize=12)
+    ax.set_title('Contract Non-Zero Activity Span Distribution by Storage Usage', fontsize=14, fontweight='bold')
+    ax.set_yscale('log')
+    ax.grid(True, alpha=0.3, axis='y')
+    
+    plt.tight_layout()
+    plt.show()
+
+def print_storage_nonzero_summary():
+    """Print summary statistics for non-zero activity spans by storage usage"""
+    print("\n" + "="*70)
+    print("NON-ZERO ACTIVITY SPAN SUMMARY BY STORAGE USAGE")
+    print("="*70)
+    
+    # Get non-zero data for both categories
+    stateful_nonzero = contracts_with_storage[contracts_with_storage['lifespan'] > 0]['lifespan']
+    stateless_nonzero = contracts_without_storage[contracts_without_storage['lifespan'] > 0]['lifespan']
+    
+    # Create detailed summary
+    if len(stateful_nonzero) > 0 and len(stateless_nonzero) > 0:
+        nonzero_summary = pd.DataFrame({
+            'contract_count': [len(stateful_nonzero), len(stateless_nonzero)],
+            'percentage_of_total': [
+                len(stateful_nonzero) / len(contracts_with_storage) * 100,
+                len(stateless_nonzero) / len(contracts_without_storage) * 100
+            ],
+            'min_lifespan': [stateful_nonzero.min(), stateless_nonzero.min()],
+            'q25_lifespan': [stateful_nonzero.quantile(0.25), stateless_nonzero.quantile(0.25)],
+            'q50_lifespan': [stateful_nonzero.quantile(0.50), stateless_nonzero.quantile(0.50)],
+            'q75_lifespan': [stateful_nonzero.quantile(0.75), stateless_nonzero.quantile(0.75)],
+            'q90_lifespan': [stateful_nonzero.quantile(0.90), stateless_nonzero.quantile(0.90)],
+            'q95_lifespan': [stateful_nonzero.quantile(0.95), stateless_nonzero.quantile(0.95)],
+            'q99_lifespan': [stateful_nonzero.quantile(0.99), stateless_nonzero.quantile(0.99)],
+            'max_lifespan': [stateful_nonzero.max(), stateless_nonzero.max()],
+            'mean_lifespan': [stateful_nonzero.mean(), stateless_nonzero.mean()],
+            'std_lifespan': [stateful_nonzero.std(), stateless_nonzero.std()]
+        }, index=['Stateful', 'Stateless'])
+        
+        print("\nNon-Zero Activity Span Statistics:")
+        print(nonzero_summary.round(0))
+        
+        # Calculate and display key insights
+        print(f"\n=== Key Insights (Non-Zero Activity Spans Only) ===")
+        stateful_median = nonzero_summary.loc['Stateful', 'q50_lifespan']
+        stateless_median = nonzero_summary.loc['Stateless', 'q50_lifespan']
+        
+        if stateful_median > stateless_median:
+            ratio = stateful_median / stateless_median
+            print(f"• Stateful contracts have {ratio:.1f}x longer median activity span")
+        else:
+            ratio = stateless_median / stateful_median
+            print(f"• Stateless contracts have {ratio:.1f}x longer median activity span")
+        
+        # Compare success rates (non-zero percentage)
+        stateful_success = nonzero_summary.loc['Stateful', 'percentage_of_total']
+        stateless_success = nonzero_summary.loc['Stateless', 'percentage_of_total']
+        
+        print(f"• Stateful contracts non-zero rate: {stateful_success:.1f}%")
+        print(f"• Stateless contracts non-zero rate: {stateless_success:.1f}%")
+        
+        # Compare Q90 values
+        stateful_q90 = nonzero_summary.loc['Stateful', 'q90_lifespan']
+        stateless_q90 = nonzero_summary.loc['Stateless', 'q90_lifespan']
+        
+        print(f"• Top 10% stateful contracts: >{stateful_q90:,.0f} blocks")
+        print(f"• Top 10% stateless contracts: >{stateless_q90:,.0f} blocks")
+        
+        # Convert to approximate years (assuming 12 seconds per block)
+        blocks_per_year = 2628700  # Approximate blocks per year
+        
+        print(f"\n=== Activity Span in Years (Approximate) ===")
+        print(f"• Stateful median: {stateful_median/blocks_per_year:.2f} years")
+        print(f"• Stateless median: {stateless_median/blocks_per_year:.2f} years")
+        print(f"• Stateful Q90: {stateful_q90/blocks_per_year:.2f} years")
+        print(f"• Stateless Q90: {stateless_q90/blocks_per_year:.2f} years")
+
+def print_storage_concentration_analysis():
+    """Print storage slot concentration analysis for top N contracts"""
+    print("\n" + "="*70)
+    print("STORAGE SLOT CONCENTRATION ANALYSIS")
+    print("="*70)
+    
+    if len(contracts_with_storage) > 0:
+        # Sort contracts by storage slots (descending)
+        contracts_sorted = contracts_with_storage.sort_values('total_storage_slots', ascending=False).reset_index(drop=True)
+        total_slots = contracts_sorted['total_storage_slots'].sum()
+        total_contracts = len(contracts_sorted)
+        
+        print(f"Total contracts with storage: {total_contracts:,}")
+        print(f"Total storage slots: {total_slots:,}")
+        
+        # Define top N values to analyze
+        top_ns = [1, 5, 10, 50, 100, 500, 1000]
+        
+        print(f"\n=== Storage Slot Concentration by Top N Contracts ===")
+        concentration_results = []
+        
+        for top_n in top_ns:
+            if top_n <= total_contracts:
+                top_n_contracts = contracts_sorted.head(top_n)
+                slots_by_top_n = top_n_contracts['total_storage_slots'].sum()
+                percentage = (slots_by_top_n / total_slots) * 100
+                
+                concentration_results.append({
+                    'top_n': top_n,
+                    'storage_slots': slots_by_top_n,
+                    'percentage': percentage,
+                    'contracts_percentage': (top_n / total_contracts) * 100
+                })
+                
+                print(f"Top {top_n:>4} contracts: {slots_by_top_n:>12,} slots ({percentage:>5.2f}%) - {top_n/total_contracts*100:>5.3f}% of contracts")
+        
+        # Create DataFrame for further analysis
+        concentration_df = pd.DataFrame(concentration_results)
+        
+        print(f"\n=== Key Concentration Insights ===")
+        if len(concentration_df) > 0:
+            # Top 1 contract
+            top_1_pct = concentration_df[concentration_df['top_n'] == 1]['percentage'].iloc[0]
+            print(f"• Single largest contract controls {top_1_pct:.2f}% of all storage slots")
+            
+            # Top 10 vs Top 100
+            if 10 in concentration_df['top_n'].values and 100 in concentration_df['top_n'].values:
+                top_10_pct = concentration_df[concentration_df['top_n'] == 10]['percentage'].iloc[0]
+                top_100_pct = concentration_df[concentration_df['top_n'] == 100]['percentage'].iloc[0]
+                print(f"• Top 10 contracts control {top_10_pct:.2f}% of storage slots")
+                print(f"• Top 100 contracts control {top_100_pct:.2f}% of storage slots")
+            
+            # Top 1000 if available
+            if 1000 in concentration_df['top_n'].values:
+                top_1000_pct = concentration_df[concentration_df['top_n'] == 1000]['percentage'].iloc[0]
+                top_1000_contracts_pct = concentration_df[concentration_df['top_n'] == 1000]['contracts_percentage'].iloc[0]
+                print(f"• Top 1,000 contracts ({top_1000_contracts_pct:.3f}% of all contracts) control {top_1000_pct:.2f}% of storage slots")
+        
+        # Show details of top contracts
+        print(f"\n=== Top 10 Storage-Heavy Contracts ===")
+        top_10_details = contracts_sorted.head(10)[['address', 'total_storage_slots', 'lifespan', 'n_code_bytes']]
+        top_10_details['storage_percentage'] = (top_10_details['total_storage_slots'] / total_slots * 100)
+        top_10_details['cumulative_percentage'] = top_10_details['storage_percentage'].cumsum()
+        
+        print(top_10_details.round(3))
+        
+        # Calculate concentration ratios
+        print(f"\n=== Concentration Ratios ===")
+        if len(concentration_df) >= 4:  # Ensure we have enough data points
+            # 80/20 rule check
+            contracts_for_80pct = None
+            for _, row in concentration_df.iterrows():
+                if row['percentage'] >= 80:
+                    contracts_for_80pct = row['top_n']
+                    contracts_for_80pct_percentage = row['contracts_percentage']
+                    break
+            
+            if contracts_for_80pct:
+                print(f"• {contracts_for_80pct:,} contracts ({contracts_for_80pct_percentage:.3f}%) control 80%+ of storage slots")
+            else:
+                print("• No single group of top contracts controls 80% of storage slots")
+            
+            # Pareto analysis
+            if 500 in concentration_df['top_n'].values:
+                top_500_pct = concentration_df[concentration_df['top_n'] == 500]['percentage'].iloc[0]
+                top_500_contracts_pct = concentration_df[concentration_df['top_n'] == 500]['contracts_percentage'].iloc[0]
+                
+                if top_500_pct >= 50:
+                    print(f"• Top 500 contracts ({top_500_contracts_pct:.3f}%) control majority ({top_500_pct:.1f}%) of storage slots")
+    
+    else:
+        print("No contracts with storage slots found.")
+
+def plot_storage_concentration():
+    """Plot storage slot concentration analysis"""
+    if len(contracts_with_storage) > 0:
+        fig, ax = plt.subplots(figsize=(12, 8))
+        
+        # Sort contracts by storage slots (descending)
+        contracts_sorted = contracts_with_storage.sort_values('total_storage_slots', ascending=False).reset_index(drop=True)
+        total_slots = contracts_sorted['total_storage_slots'].sum()
+        
+        # Calculate cumulative storage
+        contracts_sorted['cumulative_slots'] = contracts_sorted['total_storage_slots'].cumsum()
+        contracts_sorted['cumulative_slots_pct'] = (contracts_sorted['cumulative_slots'] / total_slots * 100)
+        contracts_sorted['cumulative_contracts_pct'] = (np.arange(1, len(contracts_sorted) + 1) / len(contracts_sorted) * 100)
+        
+        # Plot Lorenz curve for storage concentration
+        ax.plot(contracts_sorted['cumulative_contracts_pct'], contracts_sorted['cumulative_slots_pct'], 
+               color=STANDARD_COLORS[4], linewidth=3, label='Lorenz Curve')
+        
+        # Plot line of perfect equality
+        ax.plot([0, 100], [0, 100], color='black', linestyle='--', linewidth=2, alpha=0.7, label='Perfect Equality')
+        
+        # Fill area between curves
+        ax.fill_between(contracts_sorted['cumulative_contracts_pct'], contracts_sorted['cumulative_slots_pct'], 
+                       contracts_sorted['cumulative_contracts_pct'], alpha=0.3, color=STANDARD_COLORS[4], label='Inequality Area')
+        
+        ax.set_xlabel('Cumulative % of Contracts (Ranked by Storage Slots)', fontsize=12)
+        ax.set_ylabel('Cumulative % of Storage Slots', fontsize=12)
+        ax.set_title('Storage Slot Concentration Among Contracts', fontsize=14, fontweight='bold')
+        ax.legend(fontsize=11, loc='upper center')
+        ax.set_xlim(0, 100)
+        ax.set_ylim(0, 100)
+        ax.grid(True, alpha=0.3)
+        
+        # Calculate and display Gini coefficient
+        # The issue is that we need to sort contracts in ascending order of storage slots for proper Lorenz curve
+        # Re-sort contracts by storage slots in ascending order
+        contracts_sorted_asc = contracts_with_storage.sort_values('total_storage_slots', ascending=True).reset_index(drop=True)
+        total_slots = contracts_sorted_asc['total_storage_slots'].sum()
+        n_contracts = len(contracts_sorted_asc)
+        
+        # Calculate cumulative proportions properly for Lorenz curve
+        cumulative_contracts_pct = np.concatenate([[0], np.arange(1, n_contracts + 1) / n_contracts * 100])
+        cumulative_slots_pct = np.concatenate([[0], contracts_sorted_asc['total_storage_slots'].cumsum() / total_slots * 100])
+        
+        # Update the plot to use the correct ascending order data
+        ax.clear()
+        ax.plot(cumulative_contracts_pct, cumulative_slots_pct, 
+               color=STANDARD_COLORS[4], linewidth=3, label='Lorenz Curve')
+        
+        # Plot line of perfect equality
+        ax.plot([0, 100], [0, 100], color='black', linestyle='--', linewidth=2, alpha=0.7, label='Perfect Equality')
+        
+        # Fill area between curves
+        ax.fill_between(cumulative_contracts_pct, cumulative_slots_pct, 
+                       cumulative_contracts_pct, alpha=0.3, color=STANDARD_COLORS[4], label='Inequality Area')
+        
+        # Re-add chart customization
+        ax.set_xlabel('Cumulative % of Contracts (Ranked by Storage Slots)', fontsize=12)
+        ax.set_ylabel('Cumulative % of Storage Slots', fontsize=12)
+        ax.set_title('Storage Slot Concentration Among Contracts', fontsize=14, fontweight='bold')
+        ax.legend(fontsize=11, loc='upper center')
+        ax.set_xlim(0, 100)
+        ax.set_ylim(0, 100)
+        ax.grid(True, alpha=0.3)
+        
+        # Normalize to 0-1 scale for Gini calculation
+        x_norm = cumulative_contracts_pct / 100
+        y_norm = cumulative_slots_pct / 100
+        
+        # Calculate Gini coefficient properly
+        # Gini = 2 * (Area between line of equality and Lorenz curve) / (Area under line of equality)
+        area_under_lorenz = np.trapz(y_norm, x_norm)
+        area_under_equality = 0.5  # Area under 45-degree line from 0 to 1
+        gini_coefficient = 2 * (area_under_equality - area_under_lorenz)
+        
+        # Add Gini coefficient as text
+        ax.text(0.05, 0.85, f'Gini Coefficient: {gini_coefficient:.3f}', 
+            transform=ax.transAxes, fontsize=12, fontweight='bold',
+            bbox=dict(boxstyle='round,pad=0.5', facecolor='white', edgecolor='black', alpha=0.9))
+        
+        # Add interpretation text
+        interpretation = "Gini = 0: Perfect equality\nGini = 1: Maximum inequality\nCurve further from diagonal = more inequality"
+        ax.text(0.05, 0.90, interpretation, transform=ax.transAxes, fontsize=10, color='white',
+            bbox=dict(boxstyle='round,pad=0.3', facecolor=STANDARD_COLORS[0], alpha=0.8))
+        
+        # Add key points with better positioning
+        key_percentages = [50, 99]
+        colors = [STANDARD_COLORS[4], STANDARD_COLORS[4]]
+        
+        for i, p in enumerate(key_percentages):
+            # Find the closest index for this percentile
+            idx = int(p / 100 * n_contracts)
+            if idx < len(cumulative_contracts_pct) - 1:  # -1 because we added a 0 at the beginning
+                x_val = cumulative_contracts_pct[idx]
+                y_val = cumulative_slots_pct[idx]
+                
+                ax.plot(x_val, y_val, 'o', color=colors[i], markersize=8, markeredgecolor='black', markeredgewidth=1)
+                
+                # Position annotations to avoid overlap
+                if p <= 80:
+                    xytext = (x_val + 10, y_val + 10)
+                    ha = 'left'
+                else:
+                    xytext = (x_val - 10, y_val + 10)
+                    ha = 'right'
+                    
+                ax.annotate(f'{p}% of contracts\n{y_val:.1f}% of storage slots', 
+                           xy=(x_val, y_val), xytext=xytext,
+                           arrowprops=dict(arrowstyle='->', color=colors[i], alpha=0.7),
+                           fontsize=9, ha=ha, va='center',
+                           bbox=dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor=colors[i], alpha=0.9))
+        
+        plt.tight_layout()
+        plt.show()
+
+# Execute storage usage visualizations
+print("\n=== Creating Storage Usage Analysis Visualizations ===")
+plot_storage_usage_comparison()
+plot_storage_usage_boxplot()
+print_storage_nonzero_summary()
+print_storage_concentration_analysis()
+plot_storage_concentration()
+
+# %% Plot storage usage donut chart
+print("\n=== Creating Storage Usage Donut Chart ===")
+plot_storage_usage_donut_chart(storage_usage_df)
+
 # %% ###### 3. STORAGE SLOT LIFESPAN ANALYSIS ######
 print("\n" + "="*50)
 print("3. STORAGE SLOT LIFESPAN ANALYSIS")
@@ -3380,23 +3833,6 @@ total_storage_slots = storage_stats_df['total_storage_slots'].values[0]
 zero_storage_slots = storage_zero_df['count'].values[0]
 print(f"\nStorage slots with lifespan == 0: {zero_storage_slots:,}")
 print(f"Percentage of storage slots with lifespan == 0: {zero_storage_slots/total_storage_slots*100:.2f}%")
-
-# %% Contract storage usage analysis
-print("\n=== Contract Storage Usage Analysis ===")
-storage_usage_df = get_contracts_storage_usage()
-print(f"Contracts with storage slots: {storage_usage_df['contracts_with_storage_slots'].values[0]:,}")
-print(f"Contracts without storage slots: {storage_usage_df['contracts_without_storage_slots'].values[0]:,}")
-
-total_contracts_storage = storage_usage_df['count'].values[0]
-with_storage = storage_usage_df['contracts_with_storage_slots'].values[0]
-without_storage = storage_usage_df['contracts_without_storage_slots'].values[0]
-
-print(f"Percentage with storage: {with_storage/total_contracts_storage*100:.2f}%")
-print(f"Percentage without storage: {without_storage/total_contracts_storage*100:.2f}%")
-
-# %% Plot storage usage pie chart
-print("\n=== Creating Storage Usage Pie Chart ===")
-plot_storage_usage_pie_chart(storage_usage_df)
 print_storage_usage_summary(storage_usage_df)
 
 # %% Storage Slot Distribution by Activity Span Analysis
@@ -3435,7 +3871,7 @@ ORDER BY
     END
 """
 
-storage_slot_distribution = run_query(storage_slot_lifespan_query)
+# storage_slot_distribution = run_query(storage_slot_lifespan_query)
 print("Storage Slot Distribution by Activity Span:")
 print(storage_slot_distribution)
 
@@ -3451,18 +3887,21 @@ def plot_storage_slot_lifespan_distribution():
     slot_counts = storage_slot_distribution['total_storage_slots']
     percentages = storage_slot_distribution['percentage']
     
-    # Create horizontal bar chart
-    bars = ax.barh(range(len(categories)), slot_counts, color=STANDARD_COLORS[4], alpha=0.8)
-    ax.set_title('Storage Slot Distribution by Activity Span Category', fontsize=16, fontweight='bold', pad=20)
+    # Create horizontal bar chart with different colors for each category
+    colors = [STANDARD_COLORS[i % len(STANDARD_COLORS)] for i in range(len(categories))]
+    bars = ax.barh(range(len(categories)), slot_counts, color=colors)
+    
+    # Customize the chart
     ax.set_xlabel('Number of Storage Slots', fontsize=12)
     ax.set_ylabel('Activity Span Category', fontsize=12)
+    ax.set_title('Storage Slot Distribution by Activity Span Category', fontsize=14, fontweight='bold')
     ax.set_yticks(range(len(categories)))
-    ax.set_yticklabels(categories)
+    ax.set_yticklabels(categories, fontsize=10)
     
     # Add value labels on bars
     max_width = slot_counts.max()
     for i, (count, pct) in enumerate(zip(slot_counts, percentages)):
-        # Smart label positioning
+        # For very large bars, put label inside; for smaller bars, outside
         if count > max_width * 0.6:  # Large bars - label inside
             label_x = count * 0.98
             ha = 'right'
@@ -3473,10 +3912,10 @@ def plot_storage_slot_lifespan_distribution():
             color = 'black'
         
         ax.text(label_x, i, f'{count:,} ({pct:.1f}%)', 
-               ha=ha, va='center', fontsize=10, fontweight='bold', color=color)
+               ha=ha, va='center', fontsize=9, fontweight='bold', color=color)
     
-    # Extend x-axis to accommodate outside labels
-    ax.set_xlim(0, max_width * 1.2)
+    # Adjust x-axis limits to ensure all labels fit
+    ax.set_xlim(0, max_width * 1.15)
     
     plt.tight_layout()
     plt.show()
