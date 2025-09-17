@@ -102,6 +102,7 @@ CREATE TABLE default.contracts_local on cluster '{cluster}' (
     factory String,
     last_access_block UInt64,
     first_access_block UInt64,
+    age UInt64,
     lifespan UInt64,
     total_storage_slots UInt64,
     min_slot_lifespan UInt64,
@@ -378,6 +379,7 @@ SELECT
     cwfa.factory,
     cwfa.last_access_block,
     cwfa.first_access_block,
+    (22431083 - cwfa.first_access_block) as age,
     cwfa.lifespan,
     cg.total_storage_slots,
     cg.min_slot_lifespan,
@@ -934,6 +936,7 @@ def get_contract_size_analysis():
         quantile(0.90)(lifespan) as q90_lifespan,
         quantile(0.95)(lifespan) as q95_lifespan,
         quantile(0.99)(lifespan) as q99_lifespan,
+        quantile(0.5)(age) as q50_age,
         MIN(n_code_bytes) as min_code_size,
         MAX(n_code_bytes) as max_code_size,
         -- Calculate percentage of contracts with lifespan = 0 for each category
@@ -1251,18 +1254,32 @@ def plot_contract_size_stacked_bar(size_df):
     ax.set_xticklabels(categories, rotation=45, ha='right', fontsize=12)
     ax.tick_params(axis='y', labelsize=12)
     
-    # Add percentage labels inside zero lifespan bars (if bar is large enough)
+    # Calculate non-zero percentages
+    non_zero_percentages = [(1 - zero_pct/100) * 100 for zero_pct in zero_percentages]
     max_total = max(total_counts)
     
-    for i, (zero_count, pct, total_count) in enumerate(zip(zero_counts, zero_percentages, total_counts)):
-        # Only add percentage label if the zero bar is tall enough (at least 3% of max height)
-        if zero_count > max_total * 0.03:
-            ax.text(i, zero_count/2, f'{pct:.1f}%', 
+    for i, (zero_count, non_zero_count, zero_pct, non_zero_pct, total_count, category) in enumerate(
+        zip(zero_counts, non_zero_counts, zero_percentages, non_zero_percentages, total_counts, categories)):
+        
+        # Add percentage labels for zero activity span contracts (except Very Large)
+        if category != 'Very Large (20-24KiB)' and zero_count > 0:
+            # Position label in the center of the zero activity span bar
+            y_pos = zero_count / 2
+            ax.text(i, y_pos, f'{zero_pct:.1f}%', 
+                    ha='center', va='center', fontsize=11, color='white', fontweight='bold')
+        
+        # Add percentage labels for non-zero activity span contracts
+        if non_zero_count > 0:
+            # Position label in the center of the non-zero activity span bar
+            y_pos = zero_count + (non_zero_count / 2)
+            ax.text(i, y_pos, f'{non_zero_pct:.1f}%', 
                     ha='center', va='center', fontsize=11, color='white', fontweight='bold')
     
-    # Add total count labels above bars
+    # Add total count labels above bars with better positioning for log scale
     for i, total_count in enumerate(total_counts):
-        ax.text(i, total_count + max_total * 0.01, f'{total_count:,}', 
+        # Use multiplicative offset for log scale
+        y_offset = total_count * 1.05
+        ax.text(i, y_offset, f'{total_count:,}', 
                 ha='center', va='bottom', fontsize=11, fontweight='bold')
     
     # Add legend
@@ -1306,6 +1323,12 @@ def plot_storage_usage_donut_chart(storage_usage_df):
     ax.set_title('Contract Distribution by Slots Usage', fontsize=14, fontweight='bold')
     ax.set_xlim(-2.5, 2.5)
     ax.set_ylim(-2, 2)
+    
+    # Add total legend in top right corner
+    total_contracts = sum(storage_counts)
+    ax.text(2.3, 1.8, f'Total: {total_contracts:,}', fontsize=12, fontweight='bold',
+            bbox=dict(boxstyle='round,pad=0.5', facecolor='lightgray', edgecolor='black', alpha=0.8),
+            ha='right', va='top')
     
     # Add black frame around the chart
     from matplotlib.patches import Rectangle
@@ -2005,6 +2028,12 @@ def plot_contract_distribution():
     ax.set_xlim(-2.5, 2.5)
     ax.set_ylim(-2, 2)
     
+    # Add total legend in top right corner
+    total_contracts = pattern_counts.values.sum()
+    ax.text(2.3, 1.8, f'Total: {total_contracts:,}', fontsize=12, fontweight='bold',
+            bbox=dict(boxstyle='round,pad=0.5', facecolor='lightgray', edgecolor='black', alpha=0.8),
+            ha='right', va='top')
+    
     # Add black frame around the chart
     from matplotlib.patches import Rectangle
     frame = Rectangle((-2.5, -2), 5, 4, linewidth=1.5, edgecolor='black', facecolor='none')
@@ -2058,6 +2087,12 @@ def plot_storage_by_pattern_type():
     ax.set_title('Storage Slot Count: Unique vs. Template', fontsize=14, fontweight='bold')
     ax.set_xlim(-2.5, 2.5)
     ax.set_ylim(-2, 2)
+    
+    # Add total legend in top right corner
+    total_storage_slots = storage_by_type.values.sum()
+    ax.text(2.3, 1.8, f'Total: {total_storage_slots:,}', fontsize=12, fontweight='bold',
+            bbox=dict(boxstyle='round,pad=0.5', facecolor='lightgray', edgecolor='black', alpha=0.8),
+            ha='right', va='top')
     
     # Add black frame around the chart
     from matplotlib.patches import Rectangle
@@ -2116,6 +2151,12 @@ def plot_bytecode_count_by_pattern_type():
     ax.set_title('Bytecode Count: Unique vs. Template', fontsize=14, fontweight='bold')
     ax.set_xlim(-2.5, 2.5)
     ax.set_ylim(-2, 2)
+    
+    # Add total legend in top right corner
+    total_bytecodes = sum(bytecode_counts)
+    ax.text(2.3, 1.8, f'Total: {total_bytecodes:,}', fontsize=12, fontweight='bold',
+            bbox=dict(boxstyle='round,pad=0.5', facecolor='lightgray', edgecolor='black', alpha=0.8),
+            ha='right', va='top')
     
     # Add black frame around the chart
     from matplotlib.patches import Rectangle
@@ -2396,6 +2437,12 @@ def plot_deployer_count_comparison():
     ax.set_xlim(-2.5, 2.5)
     ax.set_ylim(-2, 2)
     
+    # Add total legend in top right corner
+    total_deployers = sum(deployer_counts)
+    ax.text(2.3, 1.8, f'Total: {total_deployers:,}', fontsize=12, fontweight='bold',
+            bbox=dict(boxstyle='round,pad=0.5', facecolor='lightgray', edgecolor='black', alpha=0.8),
+            ha='right', va='top')
+    
     # Add black frame around the chart
     from matplotlib.patches import Rectangle
     frame = Rectangle((-2.5, -2), 5, 4, linewidth=1.5, edgecolor='black', facecolor='none')
@@ -2449,6 +2496,12 @@ def plot_contract_count_comparison():
     ax.set_title('Total Contracts: Single vs. Multiple', fontsize=14, fontweight='bold')
     ax.set_xlim(-2.5, 2.5)
     ax.set_ylim(-2, 2)
+    
+    # Add total legend in top right corner
+    total_contracts = sum(contract_counts)
+    ax.text(2.3, 1.8, f'Total: {total_contracts:,}', fontsize=12, fontweight='bold',
+            bbox=dict(boxstyle='round,pad=0.5', facecolor='lightgray', edgecolor='black', alpha=0.8),
+            ha='right', va='top')
     
     # Add black frame around the chart
     from matplotlib.patches import Rectangle
@@ -3015,6 +3068,12 @@ def plot_factory_count_distribution():
     ax.set_xlim(-2.5, 2.5)
     ax.set_ylim(-2.5, 2.5)
     
+    # Add total legend in top right corner
+    total_factories = sum(factory_counts)
+    ax.text(2.3, 2.3, f'Total: {total_factories:,}', fontsize=12, fontweight='bold',
+            bbox=dict(boxstyle='round,pad=0.5', facecolor='lightgray', edgecolor='black', alpha=0.8),
+            ha='right', va='top')
+    
     # Add black frame around the chart
     from matplotlib.patches import Rectangle
     frame = Rectangle((-2.5, -2.5), 5, 5, linewidth=1.5, edgecolor='black', facecolor='none')
@@ -3059,6 +3118,12 @@ def plot_factory_contract_distribution():
     ax.set_title('Contract Count: Non-Factory vs. Individual vs. Multi', fontsize=14, fontweight='bold')
     ax.set_xlim(-2.5, 2.5)
     ax.set_ylim(-2, 2)
+    
+    # Add total legend in top right corner
+    total_contracts = sum(contract_counts)
+    ax.text(2.3, 1.8, f'Total: {total_contracts:,}', fontsize=12, fontweight='bold',
+            bbox=dict(boxstyle='round,pad=0.5', facecolor='lightgray', edgecolor='black', alpha=0.8),
+            ha='right', va='top')
     
     # Add black frame around the chart
     from matplotlib.patches import Rectangle
@@ -3255,97 +3320,12 @@ contract_size_df = get_contract_size_analysis()
 print("Contract Size Category Analysis Results:")
 print(contract_size_df)
 
-# %% ====== LIFESPAN DISTRIBUTION VISUALIZATIONS ======
 print("\n" + "="*50)
 print("LIFESPAN DISTRIBUTION BY SIZE CATEGORY")
 print("="*50)
 
 print("\n=== Creating Contract Size Analysis Plot ===")
 plot_contract_size_stacked_bar(contract_size_df)
-
-# Define the ordered categories
-size_categories_ordered = ['Tiny (<1KiB)', 'Small (1-5KiB)', 'Medium (5-10KiB)', 'Large (10-20KiB)', 'Very Large (20-24KiB)']
-
-# Prepare data for non-zero lifespans only for better visualization
-non_zero_data = size_lifespan_df[size_lifespan_df['lifespan'] > 0].copy()
-print(f"\nAnalyzing {len(non_zero_data):,} contracts with non-zero lifespans")
-
-# 1. Box Plot with outliers removed for clarity
-fig = plt.figure(figsize=(14, 8))
-ax = fig.add_subplot(111)
-
-# Prepare data for box plot
-box_data = []
-labels = []
-for category in size_categories_ordered:
-    category_data = non_zero_data[non_zero_data['size_category'] == category]['lifespan']
-    if len(category_data) > 0:
-        box_data.append(category_data.values)
-        labels.append(f"{category}\n(n={len(category_data):,})")
-
-bp = ax.boxplot(box_data, labels=labels, patch_artist=True, showfliers=False)
-
-# Color the boxes using standard colors
-for i, patch in enumerate(bp['boxes']):
-    patch.set_facecolor(STANDARD_COLORS[i+1 % len(STANDARD_COLORS)])
-
-# Set median line color to black
-for median in bp['medians']:
-    median.set_color('black')
-    median.set_linewidth(2)
-
-ax.set_ylabel('Activity Span (blocks – log scale)', fontsize=12)
-ax.set_xlabel('Contract Size Category', fontsize=12)
-ax.set_title('Contract Non-Zero Activity Span Distribution by Size Category', fontsize=14, fontweight='bold')
-ax.set_yscale('log')
-plt.xticks(rotation=0)
-plt.tight_layout()
-plt.show()
-
-print("\n📊 Box Plot Analysis:")
-print("   - Shows median, quartiles, and range for non-zero lifespans")
-print("   - Y-axis is log scale to handle wide range of values")
-print("   - Outliers hidden for clarity")
-
-# Percentile Analysis Table
-print("\n" + "="*60)
-print("ACTIVITY SPAN PERCENTILES BY SIZE CATEGORY (NON-ZERO ONLY)")
-print("="*60)
-
-# Calculate percentiles for each category
-percentiles = [10, 25, 50, 75, 90, 95, 99]
-percentile_data = []
-
-# Calculate total count for percentage calculations
-total_non_zero_contracts = len(non_zero_data)
-
-for category in size_categories_ordered:
-    category_data = non_zero_data[non_zero_data['size_category'] == category]['lifespan']
-    if len(category_data) > 0:
-        percentile_values = [category_data.quantile(p/100) for p in percentiles]
-        category_percentage = (len(category_data) / total_non_zero_contracts) * 100
-        
-        row_data = {
-            'Category': category,
-            'Count': len(category_data),
-            'Percentage': f"{category_percentage:.1f}%",
-            'P10': f"{int(percentile_values[0]):,}",
-            'P25': f"{int(percentile_values[1]):,}",
-            'P50': f"{int(percentile_values[2]):,}",
-            'P75': f"{int(percentile_values[3]):,}",
-            'P90': f"{int(percentile_values[4]):,}",
-            'P95': f"{int(percentile_values[5]):,}",
-            'P99': f"{int(percentile_values[6]):,}"
-        }
-        percentile_data.append(row_data)
-
-percentile_df = pd.DataFrame(percentile_data)
-print("\n" + percentile_df.to_string(index=False))
-
-print(f"\n📋 Percentile Analysis:")
-print(f"   - P50 (Median) shows typical activity span for each size category")
-print(f"   - P90-P99 show long-lived contracts in each category")
-print(f"   - Higher percentiles indicate presence of very persistent contracts")
 
 # %% Contract storage usage analysis
 print("\n=== Contract Storage Usage Analysis ===")
@@ -3472,6 +3452,12 @@ def plot_storage_usage_comparison():
     ax.set_title('Contract Count: Stateful vs. Stateless', fontsize=14, fontweight='bold')
     ax.set_xlim(-2.5, 2.5)
     ax.set_ylim(-2, 2)
+    
+    # Add total legend in top right corner
+    total_contracts = sum(storage_counts)
+    ax.text(2.3, 1.8, f'Total: {total_contracts:,}', fontsize=12, fontweight='bold',
+            bbox=dict(boxstyle='round,pad=0.5', facecolor='lightgray', edgecolor='black', alpha=0.8),
+            ha='right', va='top')
     
     # Add black frame around the chart
     from matplotlib.patches import Rectangle
